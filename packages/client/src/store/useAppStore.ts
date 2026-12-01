@@ -583,6 +583,15 @@ ${
 .bg-gray-750 {
   background-color: ${c.bgElevated} !important;
 }
+.hover\\:bg-gray-900:hover,
+.hover\\:bg-gray-900\\/70:hover,
+.hover\\:bg-gray-900\\/60:hover,
+.hover\\:bg-gray-900\\/50:hover {
+  background-color: ${c.bgHover} !important;
+}
+.bg-orange-950\\/40 {
+  background-color: ${c.accentSoft} !important;
+}
 .text-white {
   color: #ffffff;
 }
