@@ -608,35 +608,40 @@ input, textarea, select {
 }
 
 /* High-contrast syntax & badge colors for light / warm-paper themes */
+pre.text-gray-300,
+code.text-gray-300,
+.font-mono.text-gray-300 {
+  color: ${c.textPrimary} !important;
+}
 .text-sky-300,
 .text-sky-400 {
-  color: #0369a1 !important;
+  color: #075985 !important;
 }
 .text-cyan-300,
 .text-cyan-400 {
-  color: #0e7490 !important;
+  color: #155e75 !important;
 }
 .text-emerald-300,
 .text-emerald-400 {
-  color: #047857 !important;
+  color: #065f46 !important;
 }
 .text-amber-200,
 .text-amber-300,
 .text-amber-400,
 .text-amber-500\\/90 {
-  color: #b45309 !important;
+  color: #92400e !important;
 }
 .text-purple-300,
 .text-purple-400 {
-  color: #6d28d9 !important;
+  color: #5b21b6 !important;
 }
 .text-indigo-300,
 .text-indigo-400 {
-  color: #4338ca !important;
+  color: #3730a3 !important;
 }
 .text-rose-300,
 .text-rose-400 {
-  color: #be123c !important;
+  color: #9f1239 !important;
 }
 .text-orange-300,
 .text-orange-400 {
