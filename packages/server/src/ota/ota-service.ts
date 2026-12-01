@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import cp from 'node:child_process';
+import zlib from 'node:zlib';
 import { fetch } from 'undici';
 
 export interface OtaThemeTokens {
@@ -49,17 +50,19 @@ themes: OtaThemeDefinition[];
 * Over-The-Air (OTA) UI bundles are installed.
 */
 export function getOtaDistPath(): string {
-if (process.env.APPDATA) {
-// Windows: %APPDATA%/InternalAPI/ota_client_dist
-return path.join(process.env.APPDATA, 'InternalAPI', 'ota_client_dist');
-} else if (process.platform === 'darwin' && process.env.HOME) {
-// macOS: ~/Library/Application Support/InternalAPI/ota_client_dist
-return path.join(process.env.HOME, 'Library', 'Application Support', 'InternalAPI', 'ota_client_dist');
-} else if (process.env.HOME) {
-// Linux: ~/.config/InternalAPI/ota_client_dist
-return path.join(process.env.HOME, '.config', 'InternalAPI', 'ota_client_dist');
-}
-return path.resolve(process.cwd(), '.data/ota_client_dist');
+  if (process.env.VERCEL) {
+    return path.join(os.tmpdir(), 'InternalAPI', 'ota_client_dist');
+  } else if (process.env.APPDATA) {
+    // Windows: %APPDATA%/InternalAPI/ota_client_dist
+    return path.join(process.env.APPDATA, 'InternalAPI', 'ota_client_dist');
+  } else if (process.platform === 'darwin' && process.env.HOME) {
+    // macOS: ~/Library/Application Support/InternalAPI/ota_client_dist
+    return path.join(process.env.HOME, 'Library', 'Application Support', 'InternalAPI', 'ota_client_dist');
+  } else if (process.env.HOME) {
+    // Linux: ~/.config/InternalAPI/ota_client_dist
+    return path.join(process.env.HOME, '.config', 'InternalAPI', 'ota_client_dist');
+  }
+  return path.resolve(process.cwd(), '.data/ota_client_dist');
 }
 
 /**
@@ -920,53 +923,101 @@ message: err.message || 'Failed to check for updates',
 }
 
 /**
+ * Pure-Node fallback to extract a .tar.gz buffer when the `tar` CLI is unavailable.
+ */
+function extractTarGzBuffer(gzBuffer: Buffer, destDir: string): void {
+  const tarBuf = zlib.gunzipSync(gzBuffer);
+  const resolvedDest = path.resolve(destDir);
+  let offset = 0;
 
-* Downloads the lightweight UI bundle and extracts it to the OTA user directory.
-* If the bundle includes an `ota-themes.json` or `themes.json` file, automatically installs it too.
-*/
+  while (offset + 512 <= tarBuf.length) {
+    const header = tarBuf.subarray(offset, offset + 512);
+    if (header.every((b) => b === 0)) break;
+
+    const nameRaw = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+    const prefixRaw = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+    const fullName = prefixRaw ? `${prefixRaw}/${nameRaw}` : nameRaw;
+    const sizeOctal = header.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
+    const fileSize = parseInt(sizeOctal || '0', 8) || 0;
+    const typeFlag = String.fromCharCode(header[156] || 48);
+
+    offset += 512;
+    const contentEnd = offset + fileSize;
+    const blocks = Math.ceil(fileSize / 512) * 512;
+
+    if (fullName && fullName !== '.' && fullName !== './') {
+      const targetPath = path.resolve(resolvedDest, fullName);
+      if (targetPath.startsWith(resolvedDest + path.sep) || targetPath === resolvedDest) {
+        if (typeFlag === '5') {
+          fs.mkdirSync(targetPath, { recursive: true });
+        } else if (typeFlag === '0' || typeFlag === '\0') {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(targetPath, tarBuf.subarray(offset, contentEnd));
+        }
+      }
+    }
+
+    offset += blocks;
+  }
+}
+
+/**
+ * Downloads the lightweight UI bundle and extracts it to the OTA user directory.
+ * If the bundle includes an `ota-themes.json` or `themes.json` file, automatically installs it too.
+ */
 export async function applyOtaUpdate(assetUrl: string, latestVersion: string) {
-const otaDir = getOtaDistPath();
-const tempDir = os.tmpdir();
-const isZip = assetUrl.endsWith('.zip');
-const tempFile = path.join(tempDir, `internalapi-ui-${Date.now()}.${isZip ? 'zip' : 'tar.gz'}`);
+  if (process.env.VERCEL) {
+    throw new Error(
+      'OTA UI bundle hot-push is not supported on Vercel serverless deployments because Vercel serves static assets from its CDN. Redeploy on Vercel (or push to main) to update the web UI, or use the desktop / self-hosted app for OTA updates.'
+    );
+  }
 
-// 1. Download asset buffer
-const res = await fetch(assetUrl, {
-headers: {
-'User-Agent': 'InternalAPI-OTA/1.0',
-},
-});
+  const otaDir = getOtaDistPath();
+  const tempDir = os.tmpdir();
+  const isZip = assetUrl.endsWith('.zip');
+  const tempFile = path.join(tempDir, `internalapi-ui-${Date.now()}.${isZip ? 'zip' : 'tar.gz'}`);
 
-if (!res.ok) {
-throw new Error(`Failed to download UI bundle: HTTP ${res.status}`);
-}
+  // 1. Download asset buffer
+  const res = await fetch(assetUrl, {
+    headers: {
+      'User-Agent': 'InternalAPI-OTA/1.0',
+    },
+  });
 
-const arrayBuffer = await res.arrayBuffer();
-fs.writeFileSync(tempFile, Buffer.from(arrayBuffer));
+  if (!res.ok) {
+    throw new Error(`Failed to download UI bundle: HTTP ${res.status}`);
+  }
 
-// 2. Prepare destination directory
-if (!fs.existsSync(otaDir)) {
-fs.mkdirSync(otaDir, { recursive: true });
-}
+  const assetBuffer = Buffer.from(await res.arrayBuffer());
+  fs.writeFileSync(tempFile, assetBuffer);
 
-// 3. Extract using native tar (universal across Windows 10/11, macOS, and Linux)
-try {
-if (isZip) {
-if (process.platform === 'win32') {
-cp.execSync(`tar -xf "${tempFile}" -C "${otaDir}"`);
-} else {
-cp.execSync(`unzip -o "${tempFile}" -d "${otaDir}"`);
-}
-} else {
-cp.execSync(`tar -xzf "${tempFile}" -C "${otaDir}"`);
-}
-} catch (err: any) {
-throw new Error(`Failed to extract update package: ${err.message}`);
-} finally {
-try {
-fs.unlinkSync(tempFile);
-} catch (_) {}
-}
+  // 2. Prepare destination directory
+  if (!fs.existsSync(otaDir)) {
+    fs.mkdirSync(otaDir, { recursive: true });
+  }
+
+  // 3. Extract using native tar, falling back to pure-Node zlib/tar extraction if tar CLI is missing
+  try {
+    if (isZip) {
+      if (process.platform === 'win32') {
+        cp.execSync(`tar -xf "${tempFile}" -C "${otaDir}"`);
+      } else {
+        cp.execSync(`unzip -o "${tempFile}" -d "${otaDir}"`);
+      }
+    } else {
+      try {
+        cp.execSync(`tar -xzf "${tempFile}" -C "${otaDir}"`, { stdio: 'pipe' });
+      } catch {
+        extractTarGzBuffer(assetBuffer, otaDir);
+      }
+    }
+  } catch (err: any) {
+    throw new Error(`Failed to extract update package: ${err.message}`);
+  } finally {
+    try {
+      fs.unlinkSync(tempFile);
+    } catch (_) {}
+  }
 
 // 4. Verify index.html exists, or un-nest if archived with a wrapper directory
 if (!fs.existsSync(path.join(otaDir, 'index.html'))) {
