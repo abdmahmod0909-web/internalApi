@@ -27,10 +27,32 @@ function findAppResourcesPath() {
   try {
     const entries = fs.readdirSync(root);
     for (const d of entries) {
-      const macPath = path.join(root, d, 'InternalAPI.app/Contents/Resources/app');
+      const dirPath = path.join(root, d);
+      if (!fs.statSync(dirPath).isDirectory()) continue;
+
+      const macPath = path.join(dirPath, 'InternalAPI.app/Contents/Resources/app');
       if (fs.existsSync(macPath)) return macPath;
-      const winPath = path.join(root, d, 'resources/app');
+
+      // Also check any *.app bundle inside the output folder
+      try {
+        for (const sub of fs.readdirSync(dirPath)) {
+          if (sub.endsWith('.app')) {
+            const anyMacPath = path.join(dirPath, sub, 'Contents/Resources/app');
+            if (fs.existsSync(anyMacPath)) return anyMacPath;
+          }
+        }
+      } catch (_) {}
+
+      const winPath = path.join(dirPath, 'resources/app');
       if (fs.existsSync(winPath)) return winPath;
+    }
+
+    // Diagnostic: log what directories exist in root so CI failures are easy to debug
+    const foundDirs = entries.filter((d) => d.toLowerCase().includes('internalapi'));
+    if (foundDirs.length > 0) {
+      console.error('Found InternalAPI directories in root:', foundDirs);
+    } else {
+      console.error('No InternalAPI* directories found in root:', root);
     }
   } catch (_) {}
 
