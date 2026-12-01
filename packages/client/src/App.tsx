@@ -43,7 +43,7 @@ activeTabId,
 
 const [isDragging, setIsDragging] = useState(false);
 const [isQuickThemeOpen, setIsQuickThemeOpen] = useState(false);
-const containerRef = useRef(null);
+const containerRef = useRef<HTMLDivElement>(null);
 const isHorizontal = layout === 'horizontal';
 
 const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -66,7 +66,6 @@ document.documentElement.className = `theme-${theme}`;
 useEffect(() => {
 loadInitialData();
 
-```
 const handleKeyDown = (e: KeyboardEvent) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault();
@@ -87,15 +86,12 @@ const handleKeyDown = (e: KeyboardEvent) => {
 window.addEventListener('keydown', handleKeyDown);
 return () => window.removeEventListener('keydown', handleKeyDown);
 
-```
-
 }, []);
 
 // Real-time synchronization across browser tabs and automatic background refresh
 useEffect(() => {
 if (!currentUser) return;
 
-```
 let channel: BroadcastChannel | null = null;
 if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   channel = new BroadcastChannel('internalapi_sync');
@@ -122,8 +118,6 @@ return () => {
   channel?.close();
 };
 
-```
-
 }, [currentUser]);
 
 // Resizable split divider drag handlers
@@ -137,7 +131,6 @@ const handleMouseMove = (e: MouseEvent) => {
 if (!isDragging || !containerRef.current) return;
 const rect = containerRef.current.getBoundingClientRect();
 
-```
   let rawPercent = 50;
   if (isHorizontal) {
     rawPercent = ((e.clientX - rect.left) / rect.width) * 100;
@@ -173,17 +166,14 @@ return () => {
   document.body.style.userSelect = '';
 };
 
-```
-
 }, [isDragging, isHorizontal, setSplitRatio]);
 
 return (
+  <div className="flex flex-col h-screen w-screen overflow-hidden bg-gray-950 font-sans antialiased selection:bg-orange-500/20">
+    {/* Top Navbar */}
+    <Navbar />
 
-{/* Top Navbar */}
-
-
-```
-  {/* Main Workspace */}
+    {/* Main Workspace */}
   <div className="flex flex-1 overflow-hidden">
     {/* Left Sidebar */}
     <Sidebar/>
@@ -196,7 +186,7 @@ return (
         <TabBar/>
 
         {isCollectionTab && activeTab?.collectionId ? (
-          <CollectionSettingsTab collectionId="{activeTab.collectionId}" key="{activeTab.collectionId}"/>
+          <CollectionSettingsTab key={activeTab.collectionId} collectionId={activeTab.collectionId} />
         ) : (
           /* Resizable Split View: Request Builder & Response Viewer */
           <div
@@ -355,17 +345,14 @@ return (
   <WorkspaceModal/>
   <EnvironmentModal/>
   <CommandPalette/>
-  <ImportModal isOpen="{isImportModalOpen}" onClose="{()"> setImportModalOpen(false)} />
-  <ExportModal/>
-  <OtaModal/>
-  <LoginModal/>
-  <TeamModal/>
-  <ProfileModal/>
-  <CloudSyncModal/>
-</div>
-
-```
-
-);
+      <ImportModal isOpen={isImportModalOpen} onClose={() => setImportModalOpen(false)} />
+      <ExportModal/>
+      <OtaModal/>
+      <LoginModal/>
+      <TeamModal/>
+      <ProfileModal/>
+      <CloudSyncModal/>
+    </div>
+  );
 };
 export default App;

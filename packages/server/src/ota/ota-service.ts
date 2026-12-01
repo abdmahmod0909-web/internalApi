@@ -43,7 +43,7 @@ source?: string;
 themes: OtaThemeDefinition[];
 }
 
-/
+/**
 
 * Returns the persistent cross-platform user-data directory where
 * Over-The-Air (OTA) UI bundles are installed.
@@ -62,7 +62,7 @@ return path.join(process.env.HOME, '.config', 'InternalAPI', 'ota_client_dist');
 return path.resolve(process.cwd(), '.data/ota_client_dist');
 }
 
-/
+/**
 
 * Returns the persistent path where OTA-delivered theme packs are cached.
 */
@@ -71,7 +71,7 @@ const otaDist = getOtaDistPath();
 return path.join(path.dirname(otaDist), 'ota_themes_manifest.json');
 }
 
-/
+/**
 
 * Default OTA-ready theme catalog with eye-comfort contrast tuning,
 * warm anti-glare light presets, and low-glare dark presets.
@@ -478,7 +478,7 @@ scrollbarTrack: '#00212b',
 };
 }
 
-/
+/**
 
 * Validates and normalizes an incoming OTA theme definition.
 */
@@ -532,7 +532,7 @@ scrollbarTrack: c.scrollbarTrack || c.bgBase,
 };
 }
 
-/
+/**
 
 * Returns the merged active theme manifest (defaults + persisted OTA themes).
 */
@@ -571,7 +571,7 @@ hasOtaThemes: false,
 };
 }
 
-/
+/**
 
 * Saves an OTA theme pack directly to persistent storage so clients receive it over OTA.
 */
@@ -638,7 +638,7 @@ installedCount: normalizedThemes.length,
 };
 }
 
-/
+/**
 
 * Syncs OTA themes from a remote manifest URL or GitHub Release asset (`themes.json` / `ota-themes.json`).
 */
@@ -653,7 +653,7 @@ candidateUrls.push(manifestUrl.trim());
 } else {
 // 1. Check latest GitHub release for a `themes.json` or `ota-themes.json` asset
 try {
-const apiRes = await fetch(`[https://api.github.com/repos/$](https://api.github.com/repos/$){repo}/releases/latest`, {
+const apiRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
 headers: {
 'User-Agent': 'InternalAPI-OTA/1.0',
 'Accept': 'application/vnd.github.v3+json',
@@ -674,14 +674,12 @@ candidateUrls.push(themeAsset.browser_download_url);
 }
 } catch (_) {}
 
-```
 // 2. Fallback to direct release download URL & raw main branch theme manifest
 candidateUrls.push(
-  `[https://github.com/$](https://github.com/$){repo}/releases/latest/download/themes.json`,
-  `[https://raw.githubusercontent.com/$](https://raw.githubusercontent.com/$){repo}/main/ota-themes.json`
+  `https://github.com/${repo}/releases/latest/download/themes.json`,
+  `https://raw.githubusercontent.com/${repo}/main/ota-themes.json`
 );
 
-```
 
 }
 
@@ -716,7 +714,7 @@ message: 'No external OTA theme manifest found; using latest built-in & cached O
 };
 }
 
-/
+/**
 
 * Reverts OTA themes back to the built-in theme catalog.
 */
@@ -731,7 +729,7 @@ success: true,
 };
 }
 
-/
+/**
 
 * Reads the application version from a static folder's version.json.
 */
@@ -748,7 +746,7 @@ if (data.version) return data.version;
 return '1.0.0';
 }
 
-/
+/**
 
 * Returns current OTA status (active version, installation timestamp, theme pack status).
 */
@@ -784,7 +782,7 @@ themeCount: themeManifest.themes.length,
 };
 }
 
-/
+/**
 
 * Compare two semantic versions (e.g. "1.0.3" vs "1.0.2").
 * Returns 1 if v1 > v2, -1 if v1 < v2, 0 if equal.
@@ -801,7 +799,7 @@ if (num1 < num2) return -1;
 return 0;
 }
 
-/
+/**
 
 * Checks GitHub Releases for a newer UI bundle asset and optional OTA theme manifest.
 * Includes rate-limit-proof redirect fallback if GitHub REST API returns 403.
@@ -822,10 +820,9 @@ let assetSize = 0;
 let hasAsset = false;
 let themeManifestUrl: string | null = null;
 
-```
 // 1. Try standard GitHub REST API
 try {
-  const url = `[https://api.github.com/repos/$](https://api.github.com/repos/$){repo}/releases/latest`;
+  const url = `https://api.github.com/repos/${repo}/releases/latest`;
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'InternalAPI-OTA/1.0',
@@ -862,7 +859,7 @@ try {
 // 2. If REST API was rate-limited (403) or failed, fallback to zero-rate-limit GitHub redirect
 if (!latestVersion) {
   try {
-    const redirectRes = await fetch(`[https://github.com/$](https://github.com/$){repo}/releases/latest`, {
+    const redirectRes = await fetch(`https://github.com/${repo}/releases/latest`, {
       redirect: 'manual',
       headers: { 'User-Agent': 'InternalAPI-OTA/1.0' },
     });
@@ -872,7 +869,7 @@ if (!latestVersion) {
       tagName = tagMatch[1];
       latestVersion = tagName.replace(/^v/, '');
       assetName = 'ui-bundle.tar.gz';
-      assetUrl = `[https://github.com/$](https://github.com/$){repo}/releases/download/${tagName}/ui-bundle.tar.gz`;
+      assetUrl = `https://github.com/${repo}/releases/download/${tagName}/ui-bundle.tar.gz`;
       hasAsset = true;
       releaseName = tagName;
       releaseNotes = `OTA Hot Update release ${tagName}`;
@@ -909,7 +906,6 @@ return {
   themeCount: status.themeCount,
 };
 
-```
 
 } catch (err: any) {
 return {
@@ -923,7 +919,7 @@ message: err.message || 'Failed to check for updates',
 }
 }
 
-/
+/**
 
 * Downloads the lightweight UI bundle and extracts it to the OTA user directory.
 * If the bundle includes an `ota-themes.json` or `themes.json` file, automatically installs it too.
@@ -982,7 +978,6 @@ return false;
 }
 });
 
-```
 for (const sub of subdirs) {
   const nestedIndex = path.join(otaDir, sub, 'index.html');
   if (fs.existsSync(nestedIndex)) {
@@ -997,7 +992,6 @@ for (const sub of subdirs) {
   }
 }
 
-```
 
 }
 
@@ -1037,7 +1031,7 @@ path: otaDir,
 };
 }
 
-/
+/**
 
 * Reverts to the bundled version that came with the desktop app installer.
 */

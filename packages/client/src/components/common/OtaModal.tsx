@@ -156,10 +156,9 @@ const renderThemeCard = (item: ThemeDefinition) => {
 const isActive = theme === item.id;
 const c = item.colors;
 
-```
-return (
-  <button
-    key={item.id}
+        return (
+          <button
+            key={item.id}
     type="button"
     onClick={() => setTheme(item.id)}
     className={`group text-left rounded-xl border p-3 transition-all duration-150 flex flex-col justify-between ${
@@ -264,13 +263,9 @@ return (
       <p className="text-[11px] text-gray-400 mt-1 line-clamp-2 leading-snug">
         {item.description}
       </p>
-    </div>
-  </button>
-);
-
-```
-
-};
+          </button>
+        );
+      };
 
 return (
 <div
@@ -281,35 +276,34 @@ onClick={() => !isApplyingOta && setOtaModalOpen(false)}
 className="bg-gray-900 border border-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden text-gray-200 flex flex-col max-h-[88vh]"
 onClick={(e) => e.stopPropagation()}
 >
-{/* Header */}
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800 bg-gray-950/60 shrink-0">
+          <div className="flex items-center space-x-3">
+            <div className="p-2.5 rounded-xl bg-orange-500/10 border border-orange-500/20 text-orange-400">
+              <Zap className="w-5 h-5 text-orange-400" />
+            </div>
+            <div>
+              <h3 className="font-bold text-base text-gray-100 flex items-center gap-2">
+                <span>Over-The-Air Studio</span>
+                <span className="text-[10px] font-semibold bg-orange-500/15 text-orange-400 border border-orange-500/30 px-2 py-0.5 rounded-full uppercase tracking-wider">
+                  Hot Push
+                </span>
+              </h3>
+              <p className="text-xs text-gray-400">
+                Eye-tuned themes & instant UI updates delivered without re-downloading the desktop installer
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setOtaModalOpen(false)}
+            disabled={isApplyingOta}
+            className="text-gray-400 hover:text-gray-200 p-1.5 rounded-lg hover:bg-gray-800 transition-colors disabled:opacity-30"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
-
-
-
-
-
-
-Over-The-Air Studio
-
-Hot Push
-
-
-
-Eye-tuned themes & instant UI updates delivered without re-downloading the desktop installer
-
-
-
-<button
-onClick={() => setOtaModalOpen(false)}
-disabled={isApplyingOta}
-className="text-gray-400 hover:text-gray-200 p-1.5 rounded-lg hover:bg-gray-800 transition-colors disabled:opacity-30"
->
-
-
-
-
-```
-    {/* Navigation Tabs */}
+        {/* Navigation Tabs */}
     <div className="flex items-center justify-between gap-2 px-6 pt-3 border-b border-gray-800 bg-gray-950/30 shrink-0">
       <div className="flex items-center gap-2">
         <button
@@ -572,7 +566,7 @@ className="text-gray-400 hover:text-gray-200 p-1.5 rounded-lg hover:bg-gray-800 
             disabled={isChecking}
             className="flex items-center space-x-1.5 px-3 py-1.5 text-xs text-gray-300 hover:text-white bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded-md transition-colors disabled:opacity-50"
           >
-            <RefreshCw ${isChecking ''}`} 'animate-spin' : ? className="{`w-3.5" h-3.5/>
+            <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
             <span>{isChecking ? 'Checking...' : 'Check Again'}</span>
           </button>
         )}
@@ -624,11 +618,7 @@ className="text-gray-400 hover:text-gray-200 p-1.5 rounded-lg hover:bg-gray-800 
           </button>
         )}
       </div>
+      </div>
     </div>
-  </div>
-</div>
-
-```
-
-);
+  );
 };

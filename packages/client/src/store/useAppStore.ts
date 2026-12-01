@@ -466,7 +466,7 @@ scrollbarTrack: '#00212b',
 },
 ];
 
-/
+/**
 
 * Injects live CSS variables and scoped theme rules into the document so all
 * panels, borders, accents, scrollbars, and light/dark surfaces update immediately.
@@ -510,7 +510,6 @@ background-color: ${c.bgBase};
 color: ${c.textPrimary};
 }
 
-```
 body {
   background-color: ${c.bgBase} !important;
   color: ${c.textPrimary} !important;
@@ -646,7 +645,6 @@ input, textarea, select {
   color: ${c.textPrimary};
 }
 
-```
 
 `;
 }
@@ -877,28 +875,28 @@ return BUILT_IN_THEMES;
 }
 
 export function getApiBaseUrl(): string {
-const custom = getStoredItem('internalapi_server_url', '');
-if (custom && custom.trim()) {
-return custom.trim().replace(//+$/, '');
-}
-return '';
+  const custom = getStoredItem('internalapi_server_url', '');
+  if (custom && custom.trim()) {
+    return custom.trim().replace(/\/+$/, '');
+  }
+  return '';
 }
 
 export function getAuthToken(): string {
-return getStoredItem('internalapi_auth_token', '');
+  return getStoredItem('internalapi_auth_token', '');
 }
 
 export function getInitialUser(): User | null {
-const saved = getStoredItem('internalapi_user', '');
-if (saved) {
-try {
-return JSON.parse(saved);
-} catch {}
-}
-return null;
+  const saved = getStoredItem('internalapi_user', '');
+  if (saved) {
+    try {
+      return JSON.parse(saved);
+    } catch {}
+  }
+  return null;
 }
 
-export async function apiFetch(endpoint: string, options: RequestInit = {}): Promise {
+export async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
 const baseUrl = getApiBaseUrl();
 const fullUrl = baseUrl ? `${baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}` : endpoint;
 const token = getAuthToken();
@@ -920,7 +918,7 @@ const parsed = JSON.parse(saved);
 if (Array.isArray(parsed) && parsed.length > 0) {
 return parsed.map((t) => {
 // If a saved tab was just the old untouched default dummy request, clean it to empty
-if (t.request?.url === '[https://httpbin.org/get](https://httpbin.org/get)' && !t.isDirty) {
+if (t.request?.url === 'https://httpbin.org/get' && !t.isDirty) {
 return {
 ...t,
 name: '',
@@ -1079,7 +1077,6 @@ const targetBase = customServerUrl !== undefined
 ? customServerUrl.trim().replace(//+$/, '')
 : get().serverUrl.trim().replace(/\/+$/, '');
 
-```
   if (customServerUrl !== undefined) {
     set({ serverUrl: targetBase });
     setStoredItem('internalapi_server_url', targetBase);
@@ -1114,7 +1111,6 @@ const targetBase = customServerUrl !== undefined
   return { success: false, error: err.message || 'Network error connecting to server' };
 }
 
-```
 
 },
 
@@ -1352,7 +1348,6 @@ setStoredItem('internalapi_ota_themes', JSON.stringify(mergedList));
 setStoredItem('internalapi_ota_theme_version', manifest.version || '1.3.0');
 setStoredItem('internalapi_has_ota_themes', String(Boolean(manifest.hasOtaThemes)));
 
-```
     const currentThemeId = get().theme;
     const activeThemeDef = mergedList.find((t) => t.id === currentThemeId) || mergedList[0];
     if (activeThemeDef) {
@@ -1367,7 +1362,6 @@ setStoredItem('internalapi_has_ota_themes', String(Boolean(manifest.hasOtaThemes
   }
 } catch (_) {}
 
-```
 
 },
 
@@ -1478,7 +1472,6 @@ try {
 // Load OTA themes early so even login screen gets latest OTA theme tokens
 get().fetchOtaThemes();
 
-```
   const token = getAuthToken();
   if (!token) {
     set({
@@ -1549,7 +1542,6 @@ get().fetchOtaThemes();
   console.error('Failed to load initial data:', e);
 }
 
-```
 
 },
 
@@ -1590,7 +1582,6 @@ openTab: (partialRequest, customId) => {
 const tabs = get().tabs;
 const tabId = customId || `tab-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
-```
 // If already open, switch to it
 const existing = tabs.find((t) => t.id === tabId);
 if (existing) {
@@ -1622,7 +1613,6 @@ set({
 setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
 setStoredItem('internalapi_active_tab_id', tabId);
 
-```
 
 },
 
@@ -1631,7 +1621,6 @@ const { tabs, collections } = get();
 const col = collections.find((c) => c.id === collectionId);
 if (!col) return;
 
-```
 const existingTab = tabs.find((t) => t.type === 'collection' && t.collectionId === collectionId);
 if (existingTab) {
   set({ activeTabId: existingTab.id });
@@ -1655,7 +1644,6 @@ set({ tabs: nextTabs, activeTabId: tabId });
 setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
 setStoredItem('internalapi_active_tab_id', tabId);
 
-```
 
 },
 
@@ -1667,7 +1655,6 @@ alert('Action blocked: you do not have permission to edit collections.');
 return false;
 }
 
-```
 try {
   const res = await apiFetch('/api/collections', {
     method: 'POST',
@@ -1701,7 +1688,6 @@ try {
   return false;
 }
 
-```
 
 },
 
@@ -1723,7 +1709,6 @@ setStoredItem('internalapi_active_tab_id', resetTabs[0].id);
 return;
 }
 
-```
 const filtered = tabs.filter((t) => t.id !== tabId);
 let nextActive = activeTabId;
 if (activeTabId === tabId) {
@@ -1735,7 +1720,6 @@ set({ tabs: filtered, activeTabId: nextActive });
 setStoredItem('internalapi_tabs', JSON.stringify(filtered));
 setStoredItem('internalapi_active_tab_id', nextActive);
 
-```
 
 },
 
@@ -1744,7 +1728,6 @@ const { tabs, activeTabId } = get();
 const toCloseSet = new Set(tabIds);
 const filtered = tabs.filter((t) => !toCloseSet.has(t.id));
 
-```
 if (filtered.length === 0) {
   const resetTabs = [
     {
@@ -1770,7 +1753,6 @@ set({ tabs: filtered, activeTabId: nextActive });
 setStoredItem('internalapi_tabs', JSON.stringify(filtered));
 setStoredItem('internalapi_active_tab_id', nextActive);
 
-```
 
 },
 
@@ -1818,11 +1800,9 @@ isDirty: true,
 return tab;
 });
 
-```
 set({ tabs: updatedTabs });
 setStoredItem('internalapi_tabs', JSON.stringify(updatedTabs));
 
-```
 
 },
 
@@ -1862,7 +1842,6 @@ const tabId = targetTabId || activeTabId;
 const tab = tabs.find((t) => t.id === tabId);
 if (!tab) return;
 
-```
 // Do not attempt to send if URL is empty or whitespace
 if (!tab.request?.url || !tab.request.url.trim()) {
   return;
@@ -2021,6 +2000,18 @@ const isLocalhostTarget = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/
   (interpolatedRequest.url || '').trim()
 );
 
+// Only bypass the backend proxy for localhost targets when the backend itself is remote (e.g. Vercel).
+// When running locally (desktop app or local server), use /api/proxy/send so CORS-less responses
+// such as PHP/Laravel dd() and dump() debug output are returned just like Postman.
+const apiBaseUrl = getApiBaseUrl();
+const isBackendLocal =
+  (apiBaseUrl
+    ? /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/i.test(apiBaseUrl)
+    : typeof window !== 'undefined' &&
+      (/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname) ||
+        window.location.protocol === 'file:'));
+const shouldUseDirectFetch = isLocalhostTarget && !isBackendLocal;
+
 const buildDirectResponse = async (): Promise<ApiResponseData> => {
   const url = interpolatedRequest.url.trim();
   const method = (interpolatedRequest.method || 'GET').toUpperCase();
@@ -2086,7 +2077,13 @@ const buildDirectResponse = async (): Promise<ApiResponseData> => {
   try {
     directRes = await fetch(url, { method, headers, body, signal: controller.signal });
   } catch (fetchErr: any) {
-    throw new Error(`Direct fetch failed: ${fetchErr.message}`);
+    const msg = fetchErr?.message || 'Failed to fetch';
+    if (/failed to fetch/i.test(msg)) {
+      throw new Error(
+        `Direct fetch failed (${msg}). If the endpoint returned a debug response like dd()/dump() without CORS headers, run InternalAPI locally (desktop app or local server) so requests go through the Node proxy without browser CORS restrictions.`
+      );
+    }
+    throw new Error(`Direct fetch failed: ${msg}`);
   }
   const elapsed = Date.now() - startTime;
 
@@ -2119,7 +2116,7 @@ const buildDirectResponse = async (): Promise<ApiResponseData> => {
 try {
   let responseData: ApiResponseData;
 
-  if (isLocalhostTarget) {
+  if (shouldUseDirectFetch) {
     responseData = await buildDirectResponse();
   } else {
     const res = await apiFetch('/api/proxy/send', {
@@ -2274,7 +2271,6 @@ try {
   }
 }
 
-```
 
 },
 
@@ -2283,7 +2279,6 @@ const { tabs, activeTabId, collections, saveCollectionSettings } = get();
 const activeTab = tabs.find((t) => t.id === activeTabId);
 if (!activeTab) return;
 
-```
 if (activeTab.type === 'collection' && activeTab.collectionId) {
   if (!get().getUserPermissions().canEdit) {
     console.warn('Action blocked: user lacks edit permission');
@@ -2358,7 +2353,6 @@ set({ collections: nextCollections, tabs: nextTabs });
 setStoredItem('internalapi_collections', JSON.stringify(nextCollections));
 setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
 
-```
 
 },
 
@@ -2367,7 +2361,6 @@ const { tabs, collections, saveCollectionSettings } = get();
 const tab = tabs.find((t) => t.id === tabId);
 if (!tab) return false;
 
-```
 if (tab.type === 'collection' && tab.collectionId) {
   const col = collections.find((c) => c.id === tab.collectionId);
   if (col) {
@@ -2442,7 +2435,6 @@ if (res.ok) {
 }
 return false;
 
-```
 
 },
 
@@ -2468,7 +2460,6 @@ if (data && data.id) saved = data;
 console.warn('Network error saving environment to backend, updating local state:', e);
 }
 
-```
 const currentEnvs = get().environments;
 const idx = currentEnvs.findIndex((e) => e.id === saved.id || e.id === env.id);
 const next = [...currentEnvs];
@@ -2482,7 +2473,6 @@ if (get().activeEnvironmentId === saved.id || !get().activeEnvironmentId) {
   get().loadCollections();
 }
 
-```
 
 },
 
@@ -2730,7 +2720,6 @@ body: JSON.stringify(updated),
 const saved = await res.json();
 const next = get().collections.map((c) => (c.id === collectionId ? saved : c));
 
-```
 const nextTabs = get().tabs.map((t) =>
   t.request.id === requestId ? { ...t, name, request: { ...t.request, name } } : t
 );
@@ -2739,7 +2728,6 @@ set({ collections: next, tabs: nextTabs });
 setStoredItem('internalapi_collections', JSON.stringify(next));
 setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
 
-```
 
 },
 
@@ -2795,7 +2783,6 @@ switchWorkspace: async (workspaceId: string) => {
 set({ activeWorkspaceId: workspaceId, activeFlowId: null });
 setStoredItem('internalapi_active_workspace_id', workspaceId);
 
-```
 try {
   const envRes = await apiFetch(`/api/environments?workspaceId=${workspaceId}`).then((r) => r.json()).catch(() => []);
   const environments: Environment[] = Array.isArray(envRes) ? envRes : [];
@@ -2816,7 +2803,6 @@ await get().loadCollections();
 await get().loadFlows();
 await get().refreshHistory();
 
-```
 
 },
 
@@ -2863,7 +2849,6 @@ return undefined;
 const { activeWorkspaceId } = get();
 let initialNodes: FlowNode[] = [];
 
-```
 if (template === 'auth_fetch') {
   initialNodes = [
     {
@@ -2872,7 +2857,7 @@ if (template === 'auth_fetch') {
       title: 'Start: Configuration',
       config: {
         initialVars: [
-          { key: 'baseUrl', value: '[https://httpbin.org](https://httpbin.org)' },
+          { key: 'baseUrl', value: 'https://httpbin.org' },
           { key: 'username', value: 'developer' },
         ],
       },
@@ -2934,7 +2919,7 @@ if (template === 'auth_fetch') {
       title: 'Start: Setup Payload',
       config: {
         initialVars: [
-          { key: 'apiUrl', value: '[https://httpbin.org](https://httpbin.org)' },
+          { key: 'apiUrl', value: 'https://httpbin.org' },
           { key: 'itemName', value: 'Widget-A1' },
         ],
       },
@@ -2986,7 +2971,7 @@ if (template === 'auth_fetch') {
       type: 'start',
       title: 'Start: Base Parameters',
       config: {
-        initialVars: [{ key: 'baseUrl', value: '[https://httpbin.org](https://httpbin.org)' }],
+        initialVars: [{ key: 'baseUrl', value: 'https://httpbin.org' }],
       },
     },
     {
@@ -3038,7 +3023,6 @@ try {
   console.error('Failed to create flow:', e);
 }
 
-```
 
 },
 
@@ -3089,7 +3073,6 @@ const { flows, activeEnvironmentId, activeWorkspaceId, environments } = get();
 const flow = flows.find((f) => f.id === flowId);
 if (!flow || !flow.nodes || flow.nodes.length === 0) return;
 
-```
 const activeEnv = environments.find((e) => e.id === activeEnvironmentId);
 const baseVars: Record<string, string> = {};
 if (activeEnv) {
@@ -3359,7 +3342,6 @@ set((state) => ({
     : null,
 }));
 
-```
 
 },
 }));
