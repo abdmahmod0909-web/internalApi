@@ -263,9 +263,10 @@ const c = item.colors;
       <p className="text-[11px] text-gray-400 mt-1 line-clamp-2 leading-snug">
         {item.description}
       </p>
-          </button>
-        );
-      };
+    </div>
+  </button>
+);
+};
 
 return (
 <div
@@ -619,6 +620,7 @@ onClick={(e) => e.stopPropagation()}
         )}
       </div>
       </div>
+    </div>
     </div>
   );
 };
