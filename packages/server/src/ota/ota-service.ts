@@ -4,9 +4,6 @@ import os from 'node:os';
 import cp from 'node:child_process';
 import zlib from 'node:zlib';
 import { fetch } from 'undici';
-// Inlined at build time by the bundler, so it works on Vercel where files may not resolve at runtime.
-// Requires "resolveJsonModule": true (and "esModuleInterop": true) in packages/server/tsconfig.json.
-import serverPkg from '../../package.json';
 
 export interface OtaThemeTokens {
   bgBase: string;
@@ -726,9 +723,8 @@ export function revertOtaThemes() {
 }
 
 /**
- * Reads the application version from a static folder's version.json.
- * Falls back to the version baked into the build from packages/server/package.json
- * (so Vercel, where version.json is absent, reports the real version).
+ * Reads the application version from a static folder's version.json,
+ * or safely falls back to nearby package.json / env without crashing on Vercel.
  */
 export function getCurrentVersion(staticPath?: string | null): string {
   try {
@@ -740,7 +736,22 @@ export function getCurrentVersion(staticPath?: string | null): string {
       }
     }
   } catch (_) {}
-  return serverPkg.version || '1.0.0';
+
+  const pkgCandidates = [
+    path.resolve(__dirname, '../../package.json'),
+    path.resolve(__dirname, '../package.json'),
+    path.resolve(process.cwd(), 'package.json'),
+  ];
+  for (const pkgPath of pkgCandidates) {
+    try {
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+        if (pkg.version) return pkg.version;
+      }
+    } catch (_) {}
+  }
+
+  return process.env.npm_package_version || '1.3.6';
 }
 
 /**

@@ -579,6 +579,10 @@ body {
 ${
   isLight
     ? `
+.bg-gray-850,
+.bg-gray-750 {
+  background-color: ${c.bgElevated} !important;
+}
 .text-white {
   color: #ffffff;
 }
@@ -592,6 +596,59 @@ input, textarea, select {
 ::placeholder {
   color: ${c.textMuted} !important;
   opacity: 0.85;
+}
+
+/* High-contrast syntax & badge colors for light / warm-paper themes */
+.text-sky-300,
+.text-sky-400 {
+  color: #0369a1 !important;
+}
+.text-cyan-300,
+.text-cyan-400 {
+  color: #0e7490 !important;
+}
+.text-emerald-300,
+.text-emerald-400 {
+  color: #047857 !important;
+}
+.text-amber-200,
+.text-amber-300,
+.text-amber-400,
+.text-amber-500\\/90 {
+  color: #b45309 !important;
+}
+.text-purple-300,
+.text-purple-400 {
+  color: #6d28d9 !important;
+}
+.text-indigo-300,
+.text-indigo-400 {
+  color: #4338ca !important;
+}
+.text-rose-300,
+.text-rose-400 {
+  color: #be123c !important;
+}
+.text-orange-300,
+.text-orange-400 {
+  color: ${c.accentText} !important;
+}
+.bg-emerald-950,
+.bg-emerald-950\\/60,
+.bg-emerald-950\\/40 {
+  background-color: rgba(4, 120, 87, 0.1) !important;
+}
+.bg-rose-950,
+.bg-rose-950\\/60 {
+  background-color: rgba(190, 18, 60, 0.1) !important;
+}
+.bg-amber-950,
+.bg-amber-950\\/60 {
+  background-color: rgba(180, 83, 9, 0.1) !important;
+}
+.bg-sky-950,
+.bg-sky-950\\/60 {
+  background-color: rgba(3, 105, 161, 0.1) !important;
 }
 `
     : ''
