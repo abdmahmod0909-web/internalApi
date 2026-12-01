@@ -743,13 +743,13 @@ isOtaModalOpen: boolean;
 isApplyingOta: boolean;
 setOtaModalOpen: (open: boolean, defaultTab?: 'updates' | 'themes') => void;
 setOtaModalTab: (tab: 'updates' | 'themes') => void;
-checkOtaUpdates: () => Promise;
-applyOtaUpdateAction: () => Promise;
-revertOtaAction: () => Promise;
-fetchOtaThemes: () => Promise;
+checkOtaUpdates: () => Promise<void>;
+applyOtaUpdateAction: () => Promise<boolean>;
+revertOtaAction: () => Promise<void>;
+fetchOtaThemes: () => Promise<void>;
 syncOtaThemesAction: (manifestUrl?: string) => Promise<{ synced: boolean; message?: string }>;
 installOtaThemePackAction: (packJson: { version?: string; themes: any[] }) => Promise<{ success: boolean; error?: string }>;
-revertOtaThemesAction: () => Promise;
+revertOtaThemesAction: () => Promise<void>;
 
 // User Authentication & Cloud Sync
 currentUser: User | null;
@@ -770,9 +770,9 @@ setProfileModalOpen: (open: boolean) => void;
 setCloudSettingsOpen: (open: boolean) => void;
 loginAction: (email: string, password: string, serverUrl?: string) => Promise<{ success: boolean; error?: string }>;
 logoutAction: () => void;
-fetchTeamUsersAction: () => Promise;
-createTeamUserAction: (data: { email: string; name: string; password: string; role?: UserRole; workspaceIds?: string[]; permissions?: Partial }) => Promise<{ success: boolean; error?: string }>;
-updateTeamUserAction: (id: string, data: { name?: string; role?: UserRole; workspaceIds?: string[]; isActive?: boolean; permissions?: Partial }) => Promise<{ success: boolean; error?: string }>;
+fetchTeamUsersAction: () => Promise<void>;
+createTeamUserAction: (data: { email: string; name: string; password: string; role?: UserRole; workspaceIds?: string[]; permissions?: Partial<UserPermissions> }) => Promise<{ success: boolean; error?: string }>;
+updateTeamUserAction: (id: string, data: { name?: string; role?: UserRole; workspaceIds?: string[]; isActive?: boolean; permissions?: Partial<UserPermissions> }) => Promise<{ success: boolean; error?: string }>;
 deleteTeamUserAction: (id: string) => Promise<{ success: boolean; error?: string }>;
 adminResetPasswordAction: (userId: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
 updateProfileAction: (params: { name?: string; oldPassword?: string; newPassword?: string }) => Promise<{ success: boolean; error?: string }>;
@@ -792,51 +792,51 @@ setTheme: (theme: ThemeId) => void;
 setSplitRatio: (ratio: number) => void;
 setLayout: (layout: 'horizontal' | 'vertical') => void;
 setActiveView: (view: 'requests' | 'flows') => void;
-loadInitialData: () => Promise;
+loadInitialData: () => Promise<void>;
 setActiveEnvironmentId: (id: string | null) => void;
 
 // Workspaces actions
-createWorkspace: (name: string, description?: string) => Promise<Workspace undefined |>;
-switchWorkspace: (workspaceId: string) => Promise;
-deleteWorkspace: (workspaceId: string) => Promise;
+createWorkspace: (name: string, description?: string) => Promise<Workspace | undefined>;
+switchWorkspace: (workspaceId: string) => Promise<void>;
+deleteWorkspace: (workspaceId: string) => Promise<void>;
 
 // Flows actions
-loadFlows: () => Promise;
+loadFlows: () => Promise<void>;
 setActiveFlowId: (id: string | null) => void;
-createFlow: (name?: string, description?: string, template?: 'blank' | 'auth_fetch' | 'create_verify') => Promise<Flow undefined |>;
-saveFlow: (flow: Flow) => Promise;
-deleteFlow: (id: string) => Promise;
-runFlow: (flowId: string) => Promise;
+createFlow: (name?: string, description?: string, template?: 'blank' | 'auth_fetch' | 'create_verify') => Promise<Flow | undefined>;
+saveFlow: (flow: Flow) => Promise<void>;
+deleteFlow: (id: string) => Promise<void>;
+runFlow: (flowId: string) => Promise<void>;
 stopFlow: () => void;
 
-openTab: (request?: Partial, customId?: string) => void;
+openTab: (request?: Partial<ApiRequestData>, customId?: string) => void;
 openCollectionTab: (collectionId: string) => void;
-saveCollectionSettings: (col: Collection) => Promise;
+saveCollectionSettings: (col: Collection) => Promise<boolean>;
 closeTab: (tabId: string) => void;
 closeTabs: (tabIds: string[]) => void;
 duplicateTab: (tabId: string) => void;
-saveTabRequest: (tabId: string, collectionId?: string, folderId?: string | null) => Promise;
+saveTabRequest: (tabId: string, collectionId?: string, folderId?: string | null) => Promise<boolean>;
 closeUnsavedPreference: 'ask' | 'save' | 'discard';
 setCloseUnsavedPreference: (pref: 'ask' | 'save' | 'discard') => void;
 setActiveTabId: (tabId: string) => void;
 updateActiveRequest: (updater: (prev: ApiRequestData) => ApiRequestData) => void;
-sendRequest: (tabId?: string) => Promise;
+sendRequest: (tabId?: string) => Promise<void>;
 cancelRequest: (tabId?: string) => void;
-saveCurrentRequest: (collectionId?: string, folderId?: string | null) => Promise;
-saveEnvironment: (env: Environment) => Promise;
-deleteEnvironment: (id: string) => Promise;
-loadCollections: () => Promise;
-createCollection: (name: string) => Promise;
-deleteCollection: (id: string) => Promise;
-renameCollection: (id: string, name: string) => Promise;
-addFolder: (collectionId: string, folderName: string) => Promise;
-renameFolder: (collectionId: string, folderId: string, name: string) => Promise;
-deleteFolder: (collectionId: string, folderId: string) => Promise;
-addRequestToCollection: (collectionId: string, folderId: string | null, name?: string) => Promise;
-deleteRequestFromCollection: (collectionId: string, folderId: string | null, requestId: string) => Promise;
-renameRequestInCollection: (collectionId: string, folderId: string | null, requestId: string, name: string) => Promise;
-refreshHistory: () => Promise;
-clearHistory: () => Promise;
+saveCurrentRequest: (collectionId?: string, folderId?: string | null) => Promise<void>;
+saveEnvironment: (env: Environment) => Promise<void>;
+deleteEnvironment: (id: string) => Promise<void>;
+loadCollections: () => Promise<void>;
+createCollection: (name: string) => Promise<void>;
+deleteCollection: (id: string) => Promise<void>;
+renameCollection: (id: string, name: string) => Promise<void>;
+addFolder: (collectionId: string, folderName: string) => Promise<void>;
+renameFolder: (collectionId: string, folderId: string, name: string) => Promise<void>;
+deleteFolder: (collectionId: string, folderId: string) => Promise<void>;
+addRequestToCollection: (collectionId: string, folderId: string | null, name?: string) => Promise<void>;
+deleteRequestFromCollection: (collectionId: string, folderId: string | null, requestId: string) => Promise<void>;
+renameRequestInCollection: (collectionId: string, folderId: string | null, requestId: string, name: string) => Promise<void>;
+refreshHistory: () => Promise<void>;
+clearHistory: () => Promise<void>;
 }
 
 function getStoredItem(key: string, fallback: string): string {
@@ -1004,7 +1004,7 @@ ch.close();
 }
 }
 
-export const useAppStore = create((set, get) => ({
+export const useAppStore = create<AppState>((set, get) => ({
 workspaces: [],
 activeWorkspaceId: getStoredItem('internalapi_active_workspace_id', 'ws-default-company'),
 isWorkspaceModalOpen: false,
@@ -1062,9 +1062,9 @@ syncStatus: 'idle',
 syncMessage: '',
 
 setServerUrl: (url: string) => {
-const clean = url.trim().replace(//+$/, '');
-setStoredItem('internalapi_server_url', clean);
-set({ serverUrl: clean });
+  const clean = url.trim().replace(/\/+$/, '');
+  setStoredItem('internalapi_server_url', clean);
+  set({ serverUrl: clean });
 },
 setLoginModalOpen: (open: boolean) => set({ isLoginModalOpen: open }),
 setTeamModalOpen: (open: boolean) => set({ isTeamModalOpen: open }),
@@ -1072,10 +1072,10 @@ setProfileModalOpen: (open: boolean) => set({ isProfileModalOpen: open }),
 setCloudSettingsOpen: (open: boolean) => set({ isCloudSettingsOpen: open }),
 
 loginAction: async (email, password, customServerUrl) => {
-try {
-const targetBase = customServerUrl !== undefined
-? customServerUrl.trim().replace(//+$/, '')
-: get().serverUrl.trim().replace(/\/+$/, '');
+  try {
+    const targetBase = customServerUrl !== undefined
+      ? customServerUrl.trim().replace(/\/+$/, '')
+      : get().serverUrl.trim().replace(/\/+$/, '');
 
   if (customServerUrl !== undefined) {
     set({ serverUrl: targetBase });
