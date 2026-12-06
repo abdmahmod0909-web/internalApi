@@ -667,6 +667,11 @@ scrollbarTrack: '#ebe0cc',
 },
 ];
 
+// Solid colored backgrounds that keep white text on light themes
+const SOLID_BG_CLASSES = [
+'orange', 'rose', 'red', 'emerald', 'green', 'blue', 'purple', 'amber', 'cyan', 'indigo', 'sky', 'teal',
+].flatMap((hue) => [`bg-${hue}-500`, `bg-${hue}-600`, `bg-${hue}-700`]).concat(['bg-gray-700']);
+
 /**
 
 * Injects live CSS variables and scoped theme rules into the document so all
@@ -804,8 +809,13 @@ ${
 .bg-orange-950\\/40 {
   background-color: ${c.accentSoft} !important;
 }
+/* White text on light surfaces is invisible: use primary ink instead */
 .text-white {
-  color: #ffffff;
+  color: ${c.textPrimary} !important;
+}
+/* ...but keep white on solid colored buttons and badges */
+${SOLID_BG_CLASSES.map((cls) => `.${cls}.text-white, .${cls} .text-white`).join(',\n')} {
+  color: #ffffff !important;
 }
 .hover\\:text-white:hover,
 .hover\\:text-gray-200:hover {
