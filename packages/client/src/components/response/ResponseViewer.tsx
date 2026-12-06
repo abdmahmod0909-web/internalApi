@@ -11,7 +11,7 @@ function formatBytes(bytes: number): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
 }
 
-export const ResponseViewer: React.FC = () => {
+const ResponseViewerInner: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'pretty' | 'raw' | 'preview' | 'headers' | 'cookies' | 'tests'>('pretty');
   const [copied, setCopied] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -28,12 +28,27 @@ export const ResponseViewer: React.FC = () => {
     setActiveMatchIndex((prev) => (prev - 1 + totalMatches) % totalMatches);
   };
 
-  const { tabs, activeTabId, cancelRequest } = useAppStore();
-  const currentTab = tabs.find((t) => t.id === activeTabId);
-  const isLoading = !!currentTab?.isLoading;
-  const response = currentTab?.response;
-  const testResults = currentTab?.testResults;
-  const scriptLogs = currentTab?.scriptLogs;
+  // Narrow selectors: re-render only when the active tab's response-related fields change,
+  // not on every keystroke elsewhere in the store.
+  const activeTabId = useAppStore((s) => s.activeTabId);
+  const cancelRequest = useAppStore((s) => s.cancelRequest);
+  const isLoading = useAppStore((s) => !!s.tabs.find((t) => t.id === s.activeTabId)?.isLoading);
+  const response = useAppStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.response);
+  const testResults = useAppStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.testResults);
+  const scriptLogs = useAppStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.scriptLogs);
+  const reqMethod = useAppStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.request?.method);
+  const reqUrl = useAppStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.request?.url);
+  const hasPostScript = useAppStore((s) => !!s.tabs.find((t) => t.id === s.activeTabId)?.request?.postScript);
+
+  // Parse/pretty-print once per response, not on every render
+  const { formattedBody, isJson } = useMemo(() => {
+    const body = response?.body ?? '';
+    try {
+      return { formattedBody: JSON.stringify(JSON.parse(body), null, 2), isJson: true };
+    } catch {
+      return { formattedBody: body, isJson: false };
+    }
+  }, [response?.body]);
 
   const [elapsedTime, setElapsedTime] = useState(0);
 
@@ -91,16 +106,16 @@ export const ResponseViewer: React.FC = () => {
         </h3>
 
         {/* URL in flight */}
-        {currentTab?.request?.url && (
+        {reqUrl && (
           <div className="flex items-center space-x-2 text-xs text-gray-400 font-mono max-w-md truncate bg-gray-900/90 border border-gray-800 px-3 py-1.5 rounded-full my-3">
-            <span className="text-orange-400 font-bold">{currentTab.request.method}</span>
-            <span className="truncate text-gray-300">{currentTab.request.url}</span>
+            <span className="text-orange-400 font-bold">{reqMethod}</span>
+            <span className="truncate text-gray-300">{reqUrl}</span>
           </div>
         )}
 
         {/* Cancel Button right inside response pane */}
         <button
-          onClick={() => cancelRequest(currentTab?.id)}
+          onClick={() => cancelRequest(activeTabId)}
           className="flex items-center space-x-1.5 mt-2 px-4 py-1.5 text-xs font-medium text-rose-300 hover:text-white bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/80 rounded-md transition-all shadow-sm"
           title="Cancel in-flight request"
         >
@@ -138,17 +153,6 @@ export const ResponseViewer: React.FC = () => {
     a.click();
     URL.revokeObjectURL(url);
   };
-
-  // Prettify body if JSON
-  let formattedBody = response.body;
-  let isJson = false;
-  try {
-    const parsed = JSON.parse(response.body);
-    formattedBody = JSON.stringify(parsed, null, 2);
-    isJson = true;
-  } catch {
-    // Keep raw
-  }
 
   return (
     <div className="flex-1 flex flex-col h-full bg-gray-950 overflow-hidden">
@@ -222,7 +226,7 @@ export const ResponseViewer: React.FC = () => {
                     badge: passedTestsCount === totalTestsCount ? 'bg-emerald-950 text-emerald-400' : 'bg-rose-950 text-rose-400',
                   },
                 ]
-              : currentTab?.request.postScript
+              : hasPostScript
               ? [{ key: 'tests', label: 'Test Results' }]
               : []),
           ].map((tab: any) => (
@@ -452,3 +456,5 @@ export const ResponseViewer: React.FC = () => {
   );
 };
 
+// Memoized: App re-renders on every store change, this panel only needs its own selectors
+export const ResponseViewer = React.memo(ResponseViewerInner);

@@ -105,13 +105,17 @@ function computeFoldRanges(lines: string[]): Map<number, number> {
  * Tokenizes and formats JSON with Postman-style bracket folding,
  * active match navigation, vibrant syntax highlighting, and line numbers.
  */
-export const JsonViewer: React.FC<Props> = ({
+// Render large responses in pages so the DOM doesn't grow to hundreds of thousands of nodes
+const LINES_PER_PAGE = 2000;
+
+const JsonViewerInner: React.FC<Props> = ({
   jsonString,
   searchTerm,
   activeMatchIndex = 0,
   onTotalMatchesChange,
 }) => {
   const [collapsedLines, setCollapsedLines] = useState<Set<number>>(new Set());
+  const [visibleLimit, setVisibleLimit] = useState(LINES_PER_PAGE);
 
   const formattedLines = useMemo(() => {
     let formatted = jsonString;
@@ -162,6 +166,7 @@ export const JsonViewer: React.FC<Props> = ({
   // Reset collapsed lines whenever response body changes
   useEffect(() => {
     setCollapsedLines(new Set());
+    setVisibleLimit(LINES_PER_PAGE);
   }, [jsonString]);
 
   // Identify which line index contains the currently active match
@@ -176,6 +181,27 @@ export const JsonViewer: React.FC<Props> = ({
     }
     return -1;
   }, [activeMatchIndex, offsets, lineMatchCounts, formattedLines.length, totalMatches]);
+
+  // Line indices not hidden inside a collapsed block (single pass, skips folded ranges)
+  const visibleIndices = useMemo(() => {
+    const out: number[] = [];
+    let i = 0;
+    while (i < formattedLines.length) {
+      out.push(i);
+      const end = collapsedLines.has(i) ? foldMap.get(i) : undefined;
+      i = end !== undefined ? end + 1 : i + 1;
+    }
+    return out;
+  }, [formattedLines.length, collapsedLines, foldMap]);
+
+  // Make sure the active search match is within the rendered page
+  useEffect(() => {
+    if (activeLineIndex < 0) return;
+    const pos = visibleIndices.indexOf(activeLineIndex);
+    if (pos >= visibleLimit) {
+      setVisibleLimit(Math.ceil((pos + 1) / LINES_PER_PAGE) * LINES_PER_PAGE);
+    }
+  }, [activeLineIndex, visibleIndices, visibleLimit]);
 
   // Auto-expand and smooth-scroll to the active match
   useEffect(() => {
@@ -203,20 +229,6 @@ export const JsonViewer: React.FC<Props> = ({
       return () => clearTimeout(timer);
     }
   }, [activeLineIndex, foldMap]);
-
-  // Calculate all hidden lines due to collapsed blocks
-  const hiddenLines = useMemo(() => {
-    const hidden = new Set<number>();
-    for (const start of collapsedLines) {
-      const end = foldMap.get(start);
-      if (end !== undefined) {
-        for (let l = start + 1; l <= end; l++) {
-          hidden.add(l);
-        }
-      }
-    }
-    return hidden;
-  }, [collapsedLines, foldMap]);
 
   const toggleFold = (lineIndex: number) => {
     setCollapsedLines((prev) => {
@@ -429,11 +441,8 @@ export const JsonViewer: React.FC<Props> = ({
 
       {/* Code Lines with Folding Gutter */}
       <div className="min-w-full inline-block">
-        {formattedLines.map((line, idx) => {
-          if (hiddenLines.has(idx)) {
-            return null;
-          }
-
+        {visibleIndices.slice(0, visibleLimit).map((idx) => {
+          const line = formattedLines[idx];
           const isFoldable = foldMap.has(idx);
           const isCollapsed = collapsedLines.has(idx);
           const endLine = isCollapsed ? foldMap.get(idx) : undefined;
@@ -496,6 +505,30 @@ export const JsonViewer: React.FC<Props> = ({
           );
         })}
       </div>
+
+      {visibleIndices.length > visibleLimit && (
+        <div className="flex items-center justify-center space-x-3 py-3 text-[11px] text-gray-400 select-none">
+          <span>
+            Showing {visibleLimit.toLocaleString()} of {visibleIndices.length.toLocaleString()} lines
+          </span>
+          <button
+            onClick={() => setVisibleLimit((n) => n + LINES_PER_PAGE)}
+            className="px-2 py-0.5 rounded border border-gray-700 hover:bg-gray-900 hover:text-orange-400 transition-colors"
+          >
+            Show {Math.min(LINES_PER_PAGE, visibleIndices.length - visibleLimit).toLocaleString()} more
+          </button>
+          <button
+            onClick={() => setVisibleLimit(visibleIndices.length)}
+            className="px-2 py-0.5 rounded border border-gray-700 hover:bg-gray-900 hover:text-orange-400 transition-colors"
+            title="Rendering very large responses uses a lot of memory"
+          >
+            Show all
+          </button>
+        </div>
+      )}
     </div>
   );
 };
+
+// Memoized so parent re-renders (e.g. typing in the request editor) don't rebuild every line
+export const JsonViewer = React.memo(JsonViewerInner);

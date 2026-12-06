@@ -1139,6 +1139,48 @@ window.localStorage.setItem(key, value);
 } catch {}
 }
 
+// Responses larger than this are kept in memory only, not written to localStorage.
+const MAX_PERSISTED_RESPONSE_CHARS = 100_000;
+let persistTabsTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingTabs: TabItem[] | null = null;
+
+function serializeTabsForStorage(tabs: TabItem[]): string {
+return JSON.stringify(
+tabs.map((t) => {
+if (t.response && (t.response.body?.length || 0) > MAX_PERSISTED_RESPONSE_CHARS) {
+const { response, ...rest } = t;
+return rest;
+}
+return t;
+})
+);
+}
+
+function flushPersistTabs(): void {
+if (persistTabsTimer) {
+clearTimeout(persistTabsTimer);
+persistTabsTimer = null;
+}
+if (pendingTabs) {
+setStoredItem('internalapi_tabs', serializeTabsForStorage(pendingTabs));
+pendingTabs = null;
+}
+}
+
+/**
+* Persists tabs to localStorage, debounced so typing doesn't re-serialize
+* every tab (and its response body) on each keystroke.
+*/
+function persistTabs(tabs: TabItem[]): void {
+pendingTabs = tabs;
+if (persistTabsTimer) clearTimeout(persistTabsTimer);
+persistTabsTimer = setTimeout(flushPersistTabs, 500);
+}
+
+if (typeof window !== 'undefined') {
+window.addEventListener('beforeunload', flushPersistTabs);
+}
+
 function getInitialThemesList(): ThemeDefinition[] {
 const saved = getStoredItem('internalapi_ota_themes', '');
 if (saved) {
@@ -1897,7 +1939,7 @@ set({
   tabs: nextTabs,
   activeTabId: tabId,
 });
-setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
+persistTabs(nextTabs);
 setStoredItem('internalapi_active_tab_id', tabId);
 
 
@@ -1928,7 +1970,7 @@ const newTab: TabItem = {
 
 const nextTabs = [...tabs, newTab];
 set({ tabs: nextTabs, activeTabId: tabId });
-setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
+persistTabs(nextTabs);
 setStoredItem('internalapi_active_tab_id', tabId);
 
 
@@ -1967,7 +2009,7 @@ try {
 
   set({ collections: updatedCols, tabs: updatedTabs });
   setStoredItem('internalapi_collections', JSON.stringify(updatedCols));
-  setStoredItem('internalapi_tabs', JSON.stringify(updatedTabs));
+  persistTabs(updatedTabs);
   return true;
 } catch (err: any) {
   console.error('Failed to save collection:', err);
@@ -1991,7 +2033,7 @@ isLoading: false,
 },
 ];
 set({ tabs: resetTabs, activeTabId: resetTabs[0].id });
-setStoredItem('internalapi_tabs', JSON.stringify(resetTabs));
+persistTabs(resetTabs);
 setStoredItem('internalapi_active_tab_id', resetTabs[0].id);
 return;
 }
@@ -2004,7 +2046,7 @@ if (activeTabId === tabId) {
 }
 
 set({ tabs: filtered, activeTabId: nextActive });
-setStoredItem('internalapi_tabs', JSON.stringify(filtered));
+persistTabs(filtered);
 setStoredItem('internalapi_active_tab_id', nextActive);
 
 
@@ -2026,7 +2068,7 @@ if (filtered.length === 0) {
     },
   ];
   set({ tabs: resetTabs, activeTabId: resetTabs[0].id });
-  setStoredItem('internalapi_tabs', JSON.stringify(resetTabs));
+  persistTabs(resetTabs);
   setStoredItem('internalapi_active_tab_id', resetTabs[0].id);
   return;
 }
@@ -2037,7 +2079,7 @@ if (toCloseSet.has(activeTabId)) {
 }
 
 set({ tabs: filtered, activeTabId: nextActive });
-setStoredItem('internalapi_tabs', JSON.stringify(filtered));
+persistTabs(filtered);
 setStoredItem('internalapi_active_tab_id', nextActive);
 
 
@@ -2063,7 +2105,7 @@ const idx = tabs.findIndex((t) => t.id === tabId);
 const nextTabs = [...tabs];
 nextTabs.splice(idx + 1, 0, duplicatedTab);
 set({ tabs: nextTabs, activeTabId: newTabId });
-setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
+persistTabs(nextTabs);
 setStoredItem('internalapi_active_tab_id', newTabId);
 },
 
@@ -2088,7 +2130,7 @@ return tab;
 });
 
 set({ tabs: updatedTabs });
-setStoredItem('internalapi_tabs', JSON.stringify(updatedTabs));
+persistTabs(updatedTabs);
 
 
 },
@@ -2638,7 +2680,7 @@ const nextTabs = tabs.map((t) =>
 
 set({ collections: nextCollections, tabs: nextTabs });
 setStoredItem('internalapi_collections', JSON.stringify(nextCollections));
-setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
+persistTabs(nextTabs);
 
 
 },
@@ -2717,7 +2759,7 @@ if (res.ok) {
   );
   set({ collections: nextCollections, tabs: nextTabs });
   setStoredItem('internalapi_collections', JSON.stringify(nextCollections));
-  setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
+  persistTabs(nextTabs);
   return true;
 }
 return false;
@@ -3013,7 +3055,7 @@ const nextTabs = get().tabs.map((t) =>
 
 set({ collections: next, tabs: nextTabs });
 setStoredItem('internalapi_collections', JSON.stringify(next));
-setStoredItem('internalapi_tabs', JSON.stringify(nextTabs));
+persistTabs(nextTabs);
 
 
 },
