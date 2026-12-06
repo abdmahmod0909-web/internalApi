@@ -662,14 +662,28 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     return getOtaStatus(staticPath);
   });
 
+  // Temporary bridge (desktop UI <= 1.3.7): those builds send OTA calls to the linked
+  // cloud server. When that is Vercel, which cannot install updates, send the call
+  // back to the desktop's own embedded server (the request's local Origin) with a
+  // 307 so method and body are kept. Remove once all desktops run 1.3.8+.
+  const redirectDesktopOtaToLocal = (req: any, reply: any): boolean => {
+    if (!process.env.VERCEL) return false;
+    const origin = String(req.headers.origin || '');
+    if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(origin)) return false;
+    reply.redirect(307, `${origin}${req.raw.url}`);
+    return true;
+  };
+
   // Check GitHub Releases for newer UI bundle
-  app.get('/api/ota/check', async (req) => {
+  app.get('/api/ota/check', async (req, reply) => {
+    if (redirectDesktopOtaToLocal(req, reply)) return reply;
     const query = req.query as { repo?: string };
     return checkForUpdates(staticPath, query?.repo);
   });
 
   // Apply downloaded UI bundle
-  app.post('/api/ota/apply', async (req) => {
+  app.post('/api/ota/apply', async (req, reply) => {
+    if (redirectDesktopOtaToLocal(req, reply)) return reply;
     const body = req.body as { assetUrl: string; latestVersion: string };
     if (!body?.assetUrl || !body?.latestVersion) {
       throw app.httpErrors.badRequest('assetUrl and latestVersion are required');
