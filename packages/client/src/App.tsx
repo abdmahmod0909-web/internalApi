@@ -102,19 +102,13 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   };
 }
 
-// Background sync every 10 seconds to pull team updates in real time
+// Background sync once a minute to pull team updates (manual Sync is in the sidebar)
 const interval = setInterval(() => {
   loadCollections();
-}, 10000);
-
-const handleFocus = () => {
-  loadCollections();
-};
-window.addEventListener('focus', handleFocus);
+}, 60000);
 
 return () => {
   clearInterval(interval);
-  window.removeEventListener('focus', handleFocus);
   channel?.close();
 };
 

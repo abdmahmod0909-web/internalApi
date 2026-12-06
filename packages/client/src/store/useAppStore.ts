@@ -37,7 +37,67 @@ export type ThemeId =
 | 'emerald'
 | 'cyberpunk'
 | 'solarized'
+| 'dim-graphite'
+| 'night-ember'
+| 'ocean-mist'
+| 'mist-light'
+| 'sepia-reader'
 | (string & {});
+
+/** Response / code syntax colors. Kept soft and low-saturation so they read as ink, not highlighter. */
+export interface SyntaxTokens {
+key: string;
+string: string;
+number: string;
+boolean: string;
+null: string;
+punctuation: string;
+}
+
+const DEFAULT_DARK_SYNTAX: SyntaxTokens = {
+key: '#9cb8d8',
+string: '#a8c99a',
+number: '#d9b98c',
+boolean: '#c3a8de',
+null: '#8f97a8',
+punctuation: '#7d8596',
+};
+
+const DEFAULT_LIGHT_SYNTAX: SyntaxTokens = {
+key: '#2f5d8a',
+string: '#3d6e3a',
+number: '#8a5a1c',
+boolean: '#6b4a99',
+null: '#6b7280',
+punctuation: '#7b8494',
+};
+
+/** Per-theme syntax palettes, kept apart so server/OTA theme definitions still pick them up by id. */
+export const THEME_SYNTAX: Record<string, SyntaxTokens> = {
+dark: { key: '#9cb8d8', string: '#a8c99a', number: '#d9b98c', boolean: '#c3a8de', null: '#8f97a8', punctuation: '#6f7889' },
+midnight: { key: '#8fb4dc', string: '#9ccbb0', number: '#dcc08f', boolean: '#b8a6e0', null: '#8592ab', punctuation: '#6a7a98' },
+light: DEFAULT_LIGHT_SYNTAX,
+'warm-paper': { key: '#6a4a2a', string: '#4f6b2e', number: '#9a5a1e', boolean: '#7a4a6e', null: '#7d705e', punctuation: '#9a8c76' },
+'sage-latte': { key: '#2e5a6e', string: '#3d6b42', number: '#8a5f1e', boolean: '#6a4f8a', null: '#687d71', punctuation: '#8a9c90' },
+'catppuccin-mocha': { key: '#a9bde8', string: '#b4d4a8', number: '#e8c4a0', boolean: '#cbb4e8', null: '#8c91a8', punctuation: '#7a7f99' },
+'gruvbox-warm': { key: '#a9b893', string: '#c7b27a', number: '#d8a172', boolean: '#c99aa8', null: '#928374', punctuation: '#857668' },
+'rose-pine-moon': { key: '#a9c4cc', string: '#e3c79e', number: '#e6aeb0', boolean: '#c2b0dc', null: '#8a85a3', punctuation: '#7a7596' },
+'forest-moss': { key: '#9fc0b0', string: '#b8c99a', number: '#d4b98a', boolean: '#c0aacc', null: '#7f9081', punctuation: '#6e7f70' },
+nord: { key: '#93b8cc', string: '#a9c09a', number: '#cdb898', boolean: '#b9a3c4', null: '#8899b3', punctuation: '#7686a0' },
+dracula: { key: '#a6c4e6', string: '#b6d4a4', number: '#e0cc9a', boolean: '#c5b0e8', null: '#8a90ab', punctuation: '#767c99' },
+emerald: { key: '#9cc6c8', string: '#a6cfa8', number: '#d8bf8e', boolean: '#bfaed8', null: '#7f9a91', punctuation: '#6a8a80' },
+cyberpunk: { key: '#a9b6e0', string: '#a8cdb8', number: '#e0bd96', boolean: '#d0a8d0', null: '#8f84a6', punctuation: '#7d7296' },
+solarized: { key: '#8eb4c8', string: '#b3ba86', number: '#d4b27a', boolean: '#b9a6cc', null: '#7a9098', punctuation: '#5f7a82' },
+'dim-graphite': { key: '#a3b4c8', string: '#b0c4a4', number: '#d1bc9a', boolean: '#bcaed0', null: '#8a8f98', punctuation: '#737882' },
+'night-ember': { key: '#d6b48a', string: '#b9bf8c', number: '#e0a37a', boolean: '#cfa0a0', null: '#8f8070', punctuation: '#7d6f60' },
+'ocean-mist': { key: '#9ec3d6', string: '#a9cdb4', number: '#d9c094', boolean: '#b8b0dc', null: '#7f95a3', punctuation: '#6b8291' },
+'mist-light': { key: '#335f86', string: '#3f6d48', number: '#8c5b22', boolean: '#664f96', null: '#6a7380', punctuation: '#808a98' },
+'sepia-reader': { key: '#6b4423', string: '#566b2c', number: '#94531f', boolean: '#7a4566', null: '#857560', punctuation: '#a08e74' },
+};
+
+export function getThemeSyntax(themeDef: ThemeDefinition): SyntaxTokens {
+return themeDef.syntax || THEME_SYNTAX[themeDef.id] || (themeDef.category === 'light' ? DEFAULT_LIGHT_SYNTAX : DEFAULT_DARK_SYNTAX);
+}
 
 export interface ThemeTokens {
 bgBase: string;
@@ -69,6 +129,7 @@ isOta?: boolean;
 version?: string;
 badge?: string;
 colors: ThemeTokens;
+syntax?: SyntaxTokens;
 }
 
 export const BUILT_IN_THEMES: ThemeDefinition[] = [
@@ -464,6 +525,146 @@ scrollbarThumb: '#145363',
 scrollbarTrack: '#00212b',
 },
 },
+{
+id: 'dim-graphite',
+name: 'Dim Graphite',
+description: 'Neutral mid-gray dark mode with no pure black or pure white, for long sessions in bright offices.',
+category: 'dark',
+version: '1.4.0',
+badge: 'Eye-Tuned',
+colors: {
+bgBase: '#1f2124',
+bgSurface: '#25282c',
+bgElevated: '#2c3035',
+bgHover: '#353a40',
+borderSubtle: '#33373d',
+borderStrong: '#454b53',
+textPrimary: '#d9dce1',
+textSecondary: '#b3b8c0',
+textMuted: '#858b95',
+accent: '#7d9cc4',
+accentHover: '#6b8ab3',
+accentSoft: 'rgba(125, 156, 196, 0.15)',
+accentText: '#9db6d6',
+success: '#7fb88a',
+warning: '#d2ac6a',
+danger: '#d47a7a',
+scrollbarThumb: '#3d4249',
+scrollbarTrack: '#1f2124',
+},
+},
+{
+id: 'night-ember',
+name: 'Night Ember',
+description: 'Blue-light-free warm brown dark mode for late-night work; amber ink on soft cocoa.',
+category: 'dark',
+version: '1.4.0',
+badge: 'Night',
+colors: {
+bgBase: '#1a1612',
+bgSurface: '#211c17',
+bgElevated: '#29231d',
+bgHover: '#332b24',
+borderSubtle: '#322a22',
+borderStrong: '#473c31',
+textPrimary: '#e6d9c6',
+textSecondary: '#c4b49c',
+textMuted: '#8f7f6a',
+accent: '#d08a4e',
+accentHover: '#bb7a42',
+accentSoft: 'rgba(208, 138, 78, 0.15)',
+accentText: '#e0a06a',
+success: '#a6b06e',
+warning: '#d9a55a',
+danger: '#d4756a',
+scrollbarThumb: '#3d342b',
+scrollbarTrack: '#1a1612',
+},
+},
+{
+id: 'ocean-mist',
+name: 'Ocean Mist',
+description: 'Soft deep-sea blue-gray with muted seafoam accents and gentle, even contrast.',
+category: 'dark',
+version: '1.4.0',
+badge: 'Low-Glare',
+colors: {
+bgBase: '#151d24',
+bgSurface: '#1a242c',
+bgElevated: '#212d37',
+bgHover: '#293742',
+borderSubtle: '#283540',
+borderStrong: '#384a57',
+textPrimary: '#d8e3ea',
+textSecondary: '#afc0cc',
+textMuted: '#7890a0',
+accent: '#5fa8a8',
+accentHover: '#4f9595',
+accentSoft: 'rgba(95, 168, 168, 0.15)',
+accentText: '#7fc2c2',
+success: '#78b896',
+warning: '#d4b072',
+danger: '#d47f86',
+scrollbarThumb: '#304150',
+scrollbarTrack: '#151d24',
+},
+},
+{
+id: 'mist-light',
+name: 'Mist Light',
+description: 'Cool fog-gray light mode with no bright white surfaces, for daytime work without glare.',
+category: 'light',
+version: '1.4.0',
+badge: 'Eye-Tuned',
+colors: {
+bgBase: '#e4e8ec',
+bgSurface: '#eef1f4',
+bgElevated: '#e6eaee',
+bgHover: '#dce1e6',
+borderSubtle: '#d3d9df',
+borderStrong: '#bcc4cc',
+textPrimary: '#243040',
+textSecondary: '#4a5666',
+textMuted: '#6f7a88',
+accent: '#3f6f9c',
+accentHover: '#335f88',
+accentSoft: 'rgba(63, 111, 156, 0.12)',
+accentText: '#335f88',
+success: '#2f7a52',
+warning: '#a8701c',
+danger: '#b8464f',
+scrollbarThumb: '#bcc4cc',
+scrollbarTrack: '#e4e8ec',
+},
+},
+{
+id: 'sepia-reader',
+name: 'Sepia Reader',
+description: 'Book-page sepia with brown ink and lower contrast, like reading on paper.',
+category: 'light',
+version: '1.4.0',
+badge: 'Warm Light',
+colors: {
+bgBase: '#ebe0cc',
+bgSurface: '#f3ead9',
+bgElevated: '#ece2cf',
+bgHover: '#e2d5bd',
+borderSubtle: '#dccdb2',
+borderStrong: '#c7b597',
+textPrimary: '#3b2f22',
+textSecondary: '#5e4e3b',
+textMuted: '#857360',
+accent: '#9c5a2c',
+accentHover: '#874c22',
+accentSoft: 'rgba(156, 90, 44, 0.12)',
+accentText: '#874c22',
+success: '#4d6e30',
+warning: '#a06a1a',
+danger: '#a8443c',
+scrollbarThumb: '#c7b597',
+scrollbarTrack: '#ebe0cc',
+},
+},
 ];
 
 /**
@@ -495,6 +696,17 @@ root.style.setProperty('--ia-accent', c.accent);
 root.style.setProperty('--ia-accent-hover', c.accentHover);
 root.style.setProperty('--ia-accent-soft', c.accentSoft);
 root.style.setProperty('--ia-accent-text', c.accentText);
+root.style.setProperty('--ia-success', c.success);
+root.style.setProperty('--ia-warning', c.warning);
+root.style.setProperty('--ia-danger', c.danger);
+
+const syn = getThemeSyntax(themeDef);
+root.style.setProperty('--ia-syn-key', syn.key);
+root.style.setProperty('--ia-syn-string', syn.string);
+root.style.setProperty('--ia-syn-number', syn.number);
+root.style.setProperty('--ia-syn-boolean', syn.boolean);
+root.style.setProperty('--ia-syn-null', syn.null);
+root.style.setProperty('--ia-syn-punct', syn.punctuation);
 
 const styleId = 'internalapi-dynamic-theme-engine';
 let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
@@ -1641,8 +1853,12 @@ typeof c.name === 'string' &&
 !c.error &&
 !c.statusCode
 );
+// Skip the update when nothing changed, so background syncs don't
+// re-render every consumer with fresh object references.
+const serialized = JSON.stringify(valid);
+if (serialized === JSON.stringify(get().collections)) return;
 set({ collections: valid });
-setStoredItem('internalapi_collections', JSON.stringify(valid));
+setStoredItem('internalapi_collections', serialized);
 }
 } catch (e) {
 console.error('Failed to load collections:', e);

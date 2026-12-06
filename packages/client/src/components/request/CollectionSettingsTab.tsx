@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppStore } from '../../store/useAppStore.js';
 import type { Collection, AuthConfig, AuthType, CollectionVariable } from '@internalapi/shared';
 import {
@@ -51,11 +51,27 @@ export const CollectionSettingsTab: React.FC<CollectionSettingsTabProps> = ({ co
   const [showApiKey, setShowApiKey] = useState(false);
   const [showClientSecret, setShowClientSecret] = useState(false);
 
-  // Sync draft when original collection changes in store
+  // Snapshot of the store version the current draft was based on
+  const baseSnapshotRef = useRef<string>(originalCollection ? JSON.stringify(originalCollection) : '');
+
+  // Adopt background-synced changes only when the user has no unsaved edits,
+  // so a sync never wipes work in progress.
   useEffect(() => {
-    if (originalCollection) {
-      setColDraft(JSON.parse(JSON.stringify(originalCollection)));
-    }
+    if (!originalCollection) return;
+    const nextSnapshot = JSON.stringify(originalCollection);
+    if (nextSnapshot === baseSnapshotRef.current) return;
+    setColDraft((draft) => {
+      const draftSnapshot = draft ? JSON.stringify(draft) : '';
+      // Draft already matches the store (e.g. right after saving)
+      if (draftSnapshot === nextSnapshot) {
+        baseSnapshotRef.current = nextSnapshot;
+        return draft;
+      }
+      // Unsaved edits: keep them
+      if (draft && draftSnapshot !== baseSnapshotRef.current) return draft;
+      baseSnapshotRef.current = nextSnapshot;
+      return JSON.parse(nextSnapshot);
+    });
   }, [originalCollection]);
 
   // Dirty check

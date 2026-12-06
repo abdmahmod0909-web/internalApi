@@ -442,6 +442,64 @@ html.theme-light ::-webkit-scrollbar-track {
   }
 }
 
+/* 15. Response syntax colors (theme-driven, soft ink — no highlighter look) */
+.ia-syn-key { color: var(--ia-syn-key, #9cb8d8); font-weight: 500; }
+.ia-syn-string { color: var(--ia-syn-string, #a8c99a); }
+.ia-syn-number { color: var(--ia-syn-number, #d9b98c); }
+.ia-syn-boolean { color: var(--ia-syn-boolean, #c3a8de); }
+.ia-syn-null { color: var(--ia-syn-null, #8f97a8); font-style: italic; }
+.ia-syn-punct { color: var(--ia-syn-punct, #7d8596); }
+
+/* Search matches: underline + faint tint instead of a solid marker block */
+.ia-search-match {
+  background-color: color-mix(in srgb, var(--ia-warning, #e5a93c) 18%, transparent);
+  color: inherit;
+  border-bottom: 1.5px solid var(--ia-warning, #e5a93c);
+  border-radius: 2px;
+}
+.ia-search-match-active {
+  background-color: color-mix(in srgb, var(--ia-accent, #ea7c3c) 28%, transparent);
+  color: inherit;
+  border-bottom: 2px solid var(--ia-accent, #ea7c3c);
+  border-radius: 2px;
+  outline: 1px solid color-mix(in srgb, var(--ia-accent, #ea7c3c) 55%, transparent);
+}
+
+/* Soft status pills: tinted background, readable text, thin border */
+.ia-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.625rem;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  font-weight: 600;
+}
+.ia-pill-success {
+  color: var(--ia-success, #2bb673);
+  background-color: color-mix(in srgb, var(--ia-success, #2bb673) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ia-success, #2bb673) 30%, transparent);
+}
+.ia-pill-warning {
+  color: var(--ia-warning, #e5a93c);
+  background-color: color-mix(in srgb, var(--ia-warning, #e5a93c) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ia-warning, #e5a93c) 30%, transparent);
+}
+.ia-pill-danger {
+  color: var(--ia-danger, #e55c70);
+  background-color: color-mix(in srgb, var(--ia-danger, #e55c70) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ia-danger, #e55c70) 30%, transparent);
+}
+.ia-pill-success::before,
+.ia-pill-warning::before,
+.ia-pill-danger::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: currentColor;
+}
+
 /* Utility to hide scrollbars for clean tab containers */
 .no-scrollbar::-webkit-scrollbar {
   display: none !important;

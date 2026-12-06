@@ -157,16 +157,16 @@ export const ResponseViewer: React.FC = () => {
         <div className="flex items-center space-x-3 text-xs">
           {/* Status Badge */}
           <div
-            className={`font-bold px-2 py-0.5 rounded text-xs flex items-center space-x-1 ${
+            className={`ia-pill text-xs ${
               response.status >= 200 && response.status < 300
-                ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                ? 'ia-pill-success'
                 : response.status >= 400
-                ? 'bg-rose-950 text-rose-400 border border-rose-800'
-                : 'bg-gray-800 text-gray-300 border border-gray-700'
+                ? 'ia-pill-danger'
+                : 'ia-pill-warning'
             }`}
           >
             <span>{response.status}</span>
-            <span>{response.statusText}</span>
+            <span className="font-medium opacity-90">{response.statusText}</span>
           </div>
 
           {/* Time with Tooltip */}
@@ -384,10 +384,10 @@ export const ResponseViewer: React.FC = () => {
           <div className="space-y-3">
             {/* Summary Banner */}
             <div className="flex items-center space-x-3 p-3 bg-gray-900 border border-gray-800 rounded">
-              <span className={`px-2 py-0.5 rounded text-xs font-bold ${
+              <span className={`ia-pill text-xs ${
                 passedTestsCount === totalTestsCount && totalTestsCount > 0
-                  ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                  : 'bg-rose-950 text-rose-400 border border-rose-800'
+                  ? 'ia-pill-success'
+                  : 'ia-pill-danger'
               }`}>
                 PASS {passedTestsCount} / {totalTestsCount}
               </span>

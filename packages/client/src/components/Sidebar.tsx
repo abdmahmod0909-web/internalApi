@@ -24,6 +24,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   SlidersHorizontal,
+  RefreshCw,
 } from 'lucide-react';
 import type { HttpMethod } from '@internalapi/shared';
 import { downloadCollectionAsJson } from '../utils/export-collection.js';
@@ -79,6 +80,7 @@ export const Sidebar: React.FC = () => {
     history,
     openTab,
     openCollectionTab,
+    loadCollections,
     createCollection,
     deleteCollection,
     renameCollection,
@@ -102,6 +104,17 @@ export const Sidebar: React.FC = () => {
   } = useAppStore();
 
   const userPerms = getUserPermissions();
+
+  const [isSyncing, setIsSyncing] = useState(false);
+  const handleManualSync = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    try {
+      await loadCollections();
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -485,6 +498,14 @@ export const Sidebar: React.FC = () => {
             <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-gray-400 tracking-wider uppercase">
               <span>Collections ({isSearching ? `${filteredCollections.length} of ${collections.length}` : collections.length})</span>
               <div className="flex items-center space-x-1">
+                <button
+                  onClick={handleManualSync}
+                  disabled={isSyncing}
+                  className="p-1 hover:text-orange-400 hover:bg-gray-900 text-gray-400 rounded transition-colors disabled:opacity-60"
+                  title="Sync collections from server (auto-syncs every minute)"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                </button>
                 {collections.length > 0 && (
                   <button
                     onClick={toggleCollapseAll}

@@ -43,7 +43,7 @@ export function highlightMatch(
     parts.push(
       <mark
         key={`m-${matchIndex}`}
-        className="bg-amber-400 text-black font-bold px-0.5 rounded-sm shadow-xs"
+        className="ia-search-match"
       >
         {text.substring(matchIndex, matchIndex + query.length)}
       </mark>
@@ -280,9 +280,7 @@ export const JsonViewer: React.FC<Props> = ({
           <mark
             key={`m-${mIdx}-${currentGlobalIndex}`}
             className={
-              isActive
-                ? 'bg-orange-500 text-white font-extrabold px-1 py-0.5 rounded shadow-md ring-2 ring-white'
-                : 'bg-amber-400 text-black font-bold px-0.5 rounded-sm shadow-xs'
+              isActive ? 'ia-search-match-active' : 'ia-search-match'
             }
           >
             {text.substring(mIdx, mIdx + q.length)}
@@ -309,7 +307,7 @@ export const JsonViewer: React.FC<Props> = ({
         const prefix = line.substring(lastIndex, match.index);
         parts.push(
           <React.Fragment key={`prefix-${lastIndex}`}>
-            {highlightText(prefix, 'text-gray-500')}
+            {highlightText(prefix, 'ia-syn-punct')}
           </React.Fragment>
         );
       }
@@ -325,15 +323,15 @@ export const JsonViewer: React.FC<Props> = ({
 
           parts.push(
             <React.Fragment key={`key-${match.index}`}>
-              {highlightText(keyName, 'text-sky-300 font-semibold')}
-              {highlightText(colonAndSpace, 'text-gray-400')}
+              {highlightText(keyName, 'ia-syn-key')}
+              {highlightText(colonAndSpace, 'ia-syn-punct')}
             </React.Fragment>
           );
         } else {
           // String Value (Data)
           parts.push(
             <React.Fragment key={`str-${match.index}`}>
-              {highlightText(token, 'text-emerald-400 font-normal')}
+              {highlightText(token, 'ia-syn-string')}
             </React.Fragment>
           );
         }
@@ -341,42 +339,42 @@ export const JsonViewer: React.FC<Props> = ({
         // Boolean
         parts.push(
           <React.Fragment key={`bool-${match.index}`}>
-            {highlightText(token, 'text-purple-400 font-bold')}
+            {highlightText(token, 'ia-syn-boolean')}
           </React.Fragment>
         );
       } else if (/null/.test(token)) {
         // Null
         parts.push(
           <React.Fragment key={`null-${match.index}`}>
-            {highlightText(token, 'text-rose-400 italic font-semibold')}
+            {highlightText(token, 'ia-syn-null')}
           </React.Fragment>
         );
       } else if (/^-?\d+/.test(token)) {
         // Number
         parts.push(
           <React.Fragment key={`num-${match.index}`}>
-            {highlightText(token, 'text-amber-300 font-mono')}
+            {highlightText(token, 'ia-syn-number')}
           </React.Fragment>
         );
       } else if (/[{}[\]]/.test(token)) {
         // Brackets & Braces
         parts.push(
           <React.Fragment key={`brac-${match.index}`}>
-            {highlightText(token, 'text-amber-500/90 font-bold')}
+            {highlightText(token, 'ia-syn-punct')}
           </React.Fragment>
         );
       } else if (token === ',') {
         // Commas
         parts.push(
           <React.Fragment key={`comma-${match.index}`}>
-            {highlightText(token, 'text-gray-500')}
+            {highlightText(token, 'ia-syn-punct')}
           </React.Fragment>
         );
       } else {
         // Other punctuation
         parts.push(
           <React.Fragment key={`punc-${match.index}`}>
-            {highlightText(token, 'text-gray-400')}
+            {highlightText(token, 'ia-syn-punct')}
           </React.Fragment>
         );
       }
@@ -388,7 +386,7 @@ export const JsonViewer: React.FC<Props> = ({
       const suffix = line.substring(lastIndex);
       parts.push(
         <React.Fragment key="suffix-end">
-          {highlightText(suffix, 'text-gray-500')}
+          {highlightText(suffix, 'ia-syn-punct')}
         </React.Fragment>
       );
     }
@@ -448,7 +446,7 @@ export const JsonViewer: React.FC<Props> = ({
               key={idx}
               id={`json-line-${idx}`}
               className={`flex py-0.5 rounded transition-colors group ${
-                isLineActiveMatch ? 'bg-orange-950/40 ring-1 ring-orange-500/40' : 'hover:bg-gray-900/70'
+                isLineActiveMatch ? 'bg-orange-500/10' : 'hover:bg-gray-900/70'
               }`}
             >
               {/* Folding Chevron + Line Number Gutter */}
@@ -485,12 +483,12 @@ export const JsonViewer: React.FC<Props> = ({
                   <>
                     <span
                       onClick={() => toggleFold(idx)}
-                      className="mx-1.5 px-1.5 py-0.2 text-[10px] font-mono font-medium bg-gray-850 hover:bg-gray-800 text-amber-300 hover:text-amber-200 border border-gray-700/80 rounded cursor-pointer select-none transition-colors shadow-xs"
+                      className="mx-1.5 px-1.5 py-0.2 text-[10px] font-mono font-medium bg-gray-850 hover:bg-gray-800 ia-syn-punct border border-gray-700/80 rounded cursor-pointer select-none transition-colors shadow-xs"
                       title={`Click to expand (${hiddenCount} lines hidden)`}
                     >
                       ... {hiddenCount} lines
                     </span>
-                    <span className="text-amber-500/90 font-bold">{closingSuffix}</span>
+                    <span className="ia-syn-punct">{closingSuffix}</span>
                   </>
                 )}
               </span>
