@@ -1235,6 +1235,15 @@ headers,
 });
 }
 
+/**
+* Calls the server that serves this UI (same origin), ignoring any linked cloud
+* server URL. OTA updates install into the local desktop server, so the check and
+* apply calls must go there — a linked cloud server (e.g. Vercel) can't install them.
+*/
+function localFetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
+return fetch(endpoint, options);
+}
+
 function getInitialTabs(): TabItem[] {
 const saved = getStoredItem('internalapi_tabs', '');
 if (saved) {
@@ -1614,7 +1623,7 @@ return resolveUserPermissions(get().currentUser);
 
 checkOtaUpdates: async () => {
 try {
-const res = await apiFetch('/api/ota/check');
+const res = await localFetch('/api/ota/check');
 if (res.ok) {
 const data = await res.json();
 set({ otaInfo: data });
@@ -1627,7 +1636,7 @@ const ota = get().otaInfo;
 if (!ota?.assetUrl || !ota?.latestVersion) return false;
 set({ isApplyingOta: true });
 try {
-const res = await apiFetch('/api/ota/apply', {
+const res = await localFetch('/api/ota/apply', {
 method: 'POST',
 headers: { 'Content-Type': 'application/json' },
 body: JSON.stringify({
@@ -1650,7 +1659,7 @@ set({ isApplyingOta: false });
 revertOtaAction: async () => {
 if (!confirm('Revert UI to the factory bundled version?')) return;
 try {
-await apiFetch('/api/ota/revert', { method: 'POST' });
+await localFetch('/api/ota/revert', { method: 'POST' });
 window.location.reload();
 } catch (err: any) {
 alert(`Revert failed: ${err.message}`);
@@ -1659,7 +1668,7 @@ alert(`Revert failed: ${err.message}`);
 
 fetchOtaThemes: async () => {
 try {
-const res = await apiFetch('/api/ota/themes');
+const res = await localFetch('/api/ota/themes');
 if (!res.ok) return;
 const manifest = await res.json();
 if (manifest && Array.isArray(manifest.themes) && manifest.themes.length > 0) {
@@ -1693,7 +1702,7 @@ setStoredItem('internalapi_has_ota_themes', String(Boolean(manifest.hasOtaThemes
 syncOtaThemesAction: async (manifestUrl) => {
 set({ isSyncingThemes: true });
 try {
-const res = await apiFetch('/api/ota/themes/sync', {
+const res = await localFetch('/api/ota/themes/sync', {
 method: 'POST',
 headers: { 'Content-Type': 'application/json' },
 body: JSON.stringify(manifestUrl ? { manifestUrl } : {}),
@@ -1717,7 +1726,7 @@ set({ isSyncingThemes: false });
 installOtaThemePackAction: async (packJson) => {
 set({ isSyncingThemes: true });
 try {
-const res = await apiFetch('/api/ota/themes/apply', {
+const res = await localFetch('/api/ota/themes/apply', {
 method: 'POST',
 headers: { 'Content-Type': 'application/json' },
 body: JSON.stringify(packJson),
@@ -1742,7 +1751,7 @@ set({ isSyncingThemes: false });
 
 revertOtaThemesAction: async () => {
 try {
-await apiFetch('/api/ota/themes/revert', { method: 'POST' });
+await localFetch('/api/ota/themes/revert', { method: 'POST' });
 setStoredItem('internalapi_ota_themes', '');
 setStoredItem('internalapi_has_ota_themes', 'false');
 const fallbackTheme = BUILT_IN_THEMES.find((t) => t.id === get().theme) || BUILT_IN_THEMES[0];
