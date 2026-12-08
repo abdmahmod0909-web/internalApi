@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useAppStore } from '../store/useAppStore.js';
+import { useAppStore, isCloudLinked } from '../store/useAppStore.js';
 import {
   Folder,
   FolderOpen,
@@ -21,6 +21,7 @@ import {
   Sparkles,
   Download,
   Lock,
+  Cloud,
   ChevronsDownUp,
   ChevronsUpDown,
   SlidersHorizontal,
@@ -102,6 +103,7 @@ export const Sidebar: React.FC = () => {
     setActiveView,
     currentUser,
     setLoginModalOpen,
+    setCloudSettingsOpen,
     getUserPermissions,
   } = useAppStore();
 
@@ -475,7 +477,25 @@ export const Sidebar: React.FC = () => {
 
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
-        {!currentUser ? (
+        {!currentUser && !isCloudLinked() ? (
+          <div className="flex flex-col items-center justify-center p-6 text-center space-y-3 mt-12 animate-in fade-in duration-200">
+            <div className="w-12 h-12 rounded-xl bg-gray-800 border border-gray-700 flex items-center justify-center text-gray-400 shadow-inner">
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-xs font-semibold text-gray-200">Not Linked to Cloud</h3>
+              <p className="text-[11px] text-gray-400 mt-1 max-w-[200px] leading-relaxed">
+                You can send requests freely. Team collections appear after this app is linked to your cloud server.
+              </p>
+            </div>
+            <button
+              onClick={() => setCloudSettingsOpen(true)}
+              className="px-4 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-200 rounded-lg text-xs font-medium transition-colors"
+            >
+              Link to Cloud
+            </button>
+          </div>
+        ) : !currentUser ? (
           <div className="flex flex-col items-center justify-center p-6 text-center space-y-3 mt-12 animate-in fade-in duration-200">
             <div className="w-12 h-12 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-400 shadow-inner">
               <Lock className="w-5 h-5" />

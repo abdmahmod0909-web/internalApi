@@ -1073,6 +1073,7 @@ setProfileModalOpen: (open: boolean) => void;
 setCloudSettingsOpen: (open: boolean) => void;
 loginAction: (email: string, password: string, serverUrl?: string) => Promise<{ success: boolean; error?: string }>;
 logoutAction: () => void;
+refreshCurrentUser: () => Promise<void>;
 fetchTeamUsersAction: () => Promise<void>;
 createTeamUserAction: (data: { email: string; name: string; password: string; role?: UserRole; workspaceIds?: string[]; permissions?: Partial<UserPermissions> }) => Promise<{ success: boolean; error?: string }>;
 updateTeamUserAction: (id: string, data: { name?: string; role?: UserRole; workspaceIds?: string[]; isActive?: boolean; permissions?: Partial<UserPermissions> }) => Promise<{ success: boolean; error?: string }>;
@@ -1226,6 +1227,40 @@ export function getApiBaseUrl(): string {
   }
   return '';
 }
+
+/** True when the UI is served by the desktop's own embedded server (or local dev). */
+export function isLocalAppOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '';
+}
+
+/**
+ * Accounts live on the cloud server. The website is always "linked"; the desktop
+ * app is linked only once a cloud server URL has been saved. An unlinked desktop
+ * runs without sign-in: no login button or popup, and no team collections.
+ */
+export function isCloudLinked(): boolean {
+  return !isLocalAppOrigin() || Boolean(getApiBaseUrl());
+}
+
+function clearStoredSession(): void {
+  setStoredItem('internalapi_auth_token', '');
+  setStoredItem('internalapi_user', '');
+  setStoredItem('internalapi_collections', '');
+  setStoredItem('internalapi_environments', '');
+}
+
+const SIGNED_OUT_STATE = {
+  currentUser: null,
+  authToken: null,
+  teamUsers: [],
+  collections: [],
+  workspaces: [],
+  environments: [],
+  history: [],
+  flows: [],
+};
 
 export function getAuthToken(): string {
   return getStoredItem('internalapi_auth_token', '');
@@ -1419,6 +1454,13 @@ setServerUrl: (url: string) => {
   const clean = url.trim().replace(/\/+$/, '');
   setStoredItem('internalapi_server_url', clean);
   set({ serverUrl: clean });
+  if (!isCloudLinked()) {
+    // Unlinked from the cloud: drop the cloud session and its data, no login prompt
+    clearStoredSession();
+    set({ ...SIGNED_OUT_STATE, isLoginModalOpen: false });
+  } else if (!getAuthToken()) {
+    set({ isLoginModalOpen: true });
+  }
 },
 setLoginModalOpen: (open: boolean) => set({ isLoginModalOpen: open }),
 setTeamModalOpen: (open: boolean) => set({ isTeamModalOpen: open }),
@@ -1469,21 +1511,30 @@ loginAction: async (email, password, customServerUrl) => {
 },
 
 logoutAction: () => {
-setStoredItem('internalapi_auth_token', '');
-setStoredItem('internalapi_user', '');
-setStoredItem('internalapi_collections', '');
-setStoredItem('internalapi_environments', '');
-set({
-currentUser: null,
-authToken: null,
-teamUsers: [],
-collections: [],
-workspaces: [],
-environments: [],
-history: [],
-flows: [],
-isLoginModalOpen: true,
-});
+clearStoredSession();
+set({ ...SIGNED_OUT_STATE, isLoginModalOpen: isCloudLinked() });
+},
+
+refreshCurrentUser: async () => {
+if (!getAuthToken()) return;
+try {
+const res = await apiFetch('/api/auth/me');
+if (res.status === 401) {
+// Session expired or revoked on the server
+clearStoredSession();
+set({ ...SIGNED_OUT_STATE, isLoginModalOpen: isCloudLinked() });
+return;
+}
+if (!res.ok) return;
+const fresh = await res.json();
+if (!fresh || !fresh.id) return;
+const serialized = JSON.stringify(fresh);
+if (serialized === JSON.stringify(get().currentUser)) return;
+setStoredItem('internalapi_user', serialized);
+set({ currentUser: fresh });
+} catch {
+// Offline or server unreachable: keep the cached profile
+}
 },
 
 fetchTeamUsersAction: async () => {
@@ -1834,10 +1885,17 @@ get().fetchOtaThemes();
       environments: [],
       history: [],
       flows: [],
-      isLoginModalOpen: true,
+      // An unlinked desktop app has nobody to sign in to: stay quiet
+      isLoginModalOpen: isCloudLinked(),
     });
+    // UI and theme updates still arrive without an account
+    get().checkOtaUpdates();
     return;
   }
+
+  // Refresh role and permissions: the cached profile from sign-in can be stale
+  await get().refreshCurrentUser();
+  if (!getAuthToken()) return;
 
   // 1. Fetch workspaces first to know what workspaces user is linked to
   const wsRes = await apiFetch('/api/workspaces').then((r) => r.json()).catch(() => []);
@@ -1906,6 +1964,9 @@ get().loadCollections();
 },
 
 loadCollections: async () => {
+if (!getAuthToken()) return;
+// Pick up permission changes made by an admin since sign-in
+void get().refreshCurrentUser();
 const { activeWorkspaceId, activeEnvironmentId } = get();
 const envParam = activeEnvironmentId ? `&environmentId=${activeEnvironmentId}` : '';
 try {

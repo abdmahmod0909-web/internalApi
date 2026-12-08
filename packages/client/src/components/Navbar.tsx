@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useAppStore } from '../store/useAppStore.js';
+import { useAppStore, isCloudLinked } from '../store/useAppStore.js';
 import {
   Layers,
   Settings,
@@ -453,7 +453,7 @@ export const Navbar: React.FC = () => {
               </div>
             )}
           </div>
-        ) : (
+        ) : !isCloudLinked() ? null : (
           <button
             onClick={() => setLoginModalOpen(true)}
             className="flex items-center space-x-1.5 px-3 py-1 text-xs font-semibold bg-orange-600 hover:bg-orange-500 text-white rounded transition-colors shadow-xs"

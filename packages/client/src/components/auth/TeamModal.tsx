@@ -855,8 +855,8 @@ export const TeamModal: React.FC = () => {
           )}
 
           {/* Members Table */}
-          <div className="border border-gray-800 rounded-xl overflow-hidden bg-gray-950/40">
-            <table className="w-full text-left border-collapse text-xs">
+          <div className="border border-gray-800 rounded-xl overflow-x-auto bg-gray-950/40">
+            <table className="w-full min-w-[920px] text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-gray-800 bg-gray-950/80 text-[11px] font-medium text-gray-400">
                   <th className="py-2.5 px-3">User</th>
@@ -865,7 +865,7 @@ export const TeamModal: React.FC = () => {
                   <th className="py-2.5 px-3">Linked Workspaces</th>
                   <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3">Created</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/60">
@@ -1003,7 +1003,7 @@ export const TeamModal: React.FC = () => {
                           {user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '-'}
                         </td>
 
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end space-x-1">
                             {/* Edit User Button */}
                             <button
