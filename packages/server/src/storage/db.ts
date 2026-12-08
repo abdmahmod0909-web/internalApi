@@ -13,6 +13,7 @@ import type {
   UserPermissions,
   UserRole,
   AccessRequest,
+  TeamLimitRequest,
   RoleDefinition,
   PermissionKey,
 } from '@internalapi/shared';
@@ -93,6 +94,7 @@ export interface StorageData {
   /** Role table: each role with the permission keys it grants by default */
   roles?: RoleDefinition[];
   accessRequests?: StoredAccessRequest[];
+  teamLimitRequests?: TeamLimitRequest[];
   workspaces: Workspace[];
   collections: Collection[];
   environments: Environment[];
@@ -479,6 +481,19 @@ class LocalFileStorage {
               );`,
             },
             {
+              sql: `CREATE TABLE IF NOT EXISTS team_limit_requests (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                current_limit INTEGER,
+                requested_limit INTEGER NOT NULL,
+                note TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT,
+                reviewed_by TEXT
+              );`,
+            },
+            {
               sql: `CREATE TABLE IF NOT EXISTS role_permissions (
                 role_id TEXT NOT NULL,
                 permission_key TEXT NOT NULL,
@@ -544,6 +559,7 @@ class LocalFileStorage {
             { sql: `SELECT * FROM roles;` },
             { sql: `SELECT * FROM role_permissions;` },
             { sql: `SELECT * FROM access_requests;` },
+            { sql: `SELECT * FROM team_limit_requests;` },
           ]);
 
           const workspacesRows = parseTursoResult(results[0]);
@@ -555,6 +571,21 @@ class LocalFileStorage {
           const rolesRows = parseTursoResult(results[6]);
           const rolePermissionRows = parseTursoResult(results[7]);
           const accessRequestRows = parseTursoResult(results[8]);
+          const teamLimitRequestRows = parseTursoResult(results[9]);
+
+          if (teamLimitRequestRows.length > 0) {
+            this.data.teamLimitRequests = teamLimitRequestRows.map((r: any) => ({
+              id: r.id,
+              userId: r.user_id,
+              currentLimit: r.current_limit != null && r.current_limit !== '' ? Number(r.current_limit) : undefined,
+              requestedLimit: Number(r.requested_limit),
+              note: r.note || undefined,
+              status: r.status || 'pending',
+              createdAt: r.created_at,
+              reviewedAt: r.reviewed_at || undefined,
+              reviewedBy: r.reviewed_by || undefined,
+            }));
+          }
 
           if (accessRequestRows.length > 0) {
             this.data.accessRequests = accessRequestRows.map((r: any) => ({
@@ -1358,8 +1389,12 @@ class LocalFileStorage {
     this.data.users = this.data.users.filter((u) => u.id !== id);
     if (this.data.users.length < prevLen) {
       this.saveLocalData(this.data);
+      if (Array.isArray(this.data.teamLimitRequests)) {
+        this.data.teamLimitRequests = this.data.teamLimitRequests.filter((r) => r.userId !== id);
+      }
       this.executeTursoBackground([
         { sql: `DELETE FROM users WHERE id = ?;`, args: [id] },
+        { sql: `DELETE FROM team_limit_requests WHERE user_id = ?;`, args: [id] },
       ]);
       return true;
     }
@@ -1414,13 +1449,70 @@ class LocalFileStorage {
     request.status = status;
     request.reviewedAt = new Date().toISOString();
     request.reviewedBy = reviewerId;
-    // The chosen password is no longer needed once the request is closed
-    request.passwordHash = '';
-    request.salt = '';
+    // Once approved the account holds the password; a rejected request keeps
+    // it so an admin can still approve it later.
+    if (status === 'approved') {
+      request.passwordHash = '';
+      request.salt = '';
+    }
     this.saveLocalData(this.data);
     this.executeTursoBackground([
       {
-        sql: `UPDATE access_requests SET status = ?, reviewed_at = ?, reviewed_by = ?, password_hash = '', salt = '' WHERE id = ?;`,
+        sql: `UPDATE access_requests SET status = ?, reviewed_at = ?, reviewed_by = ?, password_hash = ?, salt = ? WHERE id = ?;`,
+        args: [status, request.reviewedAt, reviewerId || null, request.passwordHash, request.salt, id],
+      },
+    ]);
+    return true;
+  }
+
+  // Team limit requests (a sub admin asking for a larger team)
+  getTeamLimitRequests(userId?: string): TeamLimitRequest[] {
+    return (this.data.teamLimitRequests || [])
+      .filter((r) => !userId || r.userId === userId)
+      .map((r) => {
+        const user = this.data.users?.find((u) => u.id === r.userId);
+        return { ...r, userEmail: user?.email, userName: user?.name };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getTeamLimitRequest(id: string): TeamLimitRequest | undefined {
+    return (this.data.teamLimitRequests || []).find((r) => r.id === id);
+  }
+
+  createTeamLimitRequest(params: { userId: string; currentLimit?: number; requestedLimit: number; note?: string }): TeamLimitRequest {
+    if (!Array.isArray(this.data.teamLimitRequests)) this.data.teamLimitRequests = [];
+    const request: TeamLimitRequest = {
+      id: `tlr-${crypto.randomUUID()}`,
+      userId: params.userId,
+      currentLimit: params.currentLimit,
+      requestedLimit: params.requestedLimit,
+      note: params.note?.trim() || undefined,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    this.data.teamLimitRequests.push(request);
+    this.saveLocalData(this.data);
+    this.executeTursoBackground([
+      {
+        sql: `INSERT INTO team_limit_requests (id, user_id, current_limit, requested_limit, note, status, created_at)
+              VALUES (?, ?, ?, ?, ?, 'pending', ?);`,
+        args: [request.id, request.userId, request.currentLimit ?? null, request.requestedLimit, request.note || null, request.createdAt],
+      },
+    ]);
+    return request;
+  }
+
+  reviewTeamLimitRequest(id: string, status: 'approved' | 'rejected', reviewerId?: string): boolean {
+    const request = this.getTeamLimitRequest(id);
+    if (!request) return false;
+    request.status = status;
+    request.reviewedAt = new Date().toISOString();
+    request.reviewedBy = reviewerId;
+    this.saveLocalData(this.data);
+    this.executeTursoBackground([
+      {
+        sql: `UPDATE team_limit_requests SET status = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?;`,
         args: [status, request.reviewedAt, reviewerId || null, id],
       },
     ]);

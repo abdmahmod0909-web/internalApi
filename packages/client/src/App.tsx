@@ -14,6 +14,7 @@ import { ImportModal } from './components/common/ImportModal.js';
 import { ExportModal } from './components/common/ExportModal.js';
 import { OtaModal } from './components/common/OtaModal.js';
 import { LoginModal } from './components/auth/LoginModal.js';
+import { RequestsModal } from './components/auth/RequestsModal.js';
 import { TeamModal } from './components/auth/TeamModal.js';
 import { ProfileModal } from './components/auth/ProfileModal.js';
 import { CloudSyncModal } from './components/auth/CloudSyncModal.js';
@@ -344,6 +345,7 @@ return (
       <OtaModal/>
       <LoginModal/>
       <TeamModal/>
+      <RequestsModal/>
       <ProfileModal/>
       <CloudSyncModal/>
     </div>

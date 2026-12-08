@@ -772,6 +772,43 @@ describe('Fastify Server Integration Tests', () => {
       expect(users.find((u: any) => u.id === memberId).teamLimit).toBeUndefined();
     });
 
+    it('a sub admin can ask for a larger team and an admin approves it', async () => {
+      // Must be above the current limit of 1
+      expect((await call('POST', '/api/team-limit-requests', subToken, { requestedLimit: 1 })).statusCode).toBe(400);
+      const res = await call('POST', '/api/team-limit-requests', subToken, { requestedLimit: 3, note: 'Two new hires' });
+      expect(res.statusCode).toBe(200);
+      const tlr = JSON.parse(res.payload);
+      // One open request at a time
+      expect((await call('POST', '/api/team-limit-requests', subToken, { requestedLimit: 5 })).statusCode).toBe(409);
+      // The sub admin cannot approve their own request
+      expect((await call('POST', `/api/team-limit-requests/${tlr.id}/approve`, subToken)).statusCode).toBe(403);
+
+      const list = JSON.parse((await call('GET', '/api/team-limit-requests', adminToken)).payload);
+      expect(list.find((r: any) => r.id === tlr.id).userEmail).toBe(email);
+
+      // Rejected first, then re-approved
+      expect((await call('POST', `/api/team-limit-requests/${tlr.id}/reject`, adminToken)).statusCode).toBe(200);
+      expect((await call('POST', '/api/users', subToken, { email: 'm2@company.internal', name: 'M2', password: 'password123' })).statusCode).toBe(403);
+      expect((await call('POST', `/api/team-limit-requests/${tlr.id}/approve`, adminToken)).statusCode).toBe(200);
+
+      const second = await call('POST', '/api/users', subToken, { email: 'm2@company.internal', name: 'M2', password: 'password123' });
+      expect(second.statusCode).toBe(200);
+      await call('DELETE', `/api/users/${JSON.parse(second.payload).id}`, adminToken);
+    });
+
+    it('a rejected account request can be re-approved', async () => {
+      const reEmail = 'second.chance@company.internal';
+      await call('POST', '/api/access-requests', undefined, { email: reEmail, password: 'password123', workspaceName: 'Second Chance', teamCount: 2 });
+      const req = JSON.parse((await call('GET', '/api/access-requests', adminToken)).payload).find((r: any) => r.email === reEmail);
+      expect((await call('POST', `/api/access-requests/${req.id}/reject`, adminToken)).statusCode).toBe(200);
+      const res = await call('POST', `/api/access-requests/${req.id}/approve`, adminToken, {});
+      expect(res.statusCode).toBe(200);
+      const { user, workspace } = JSON.parse(res.payload);
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: reEmail, password: 'password123' } })).statusCode).toBe(200);
+      await call('DELETE', `/api/users/${user.id}`, adminToken);
+      await call('DELETE', `/api/workspaces/${workspace.id}`, adminToken);
+    });
+
     it('rejecting a request closes it without creating anything', async () => {
       await call('POST', '/api/access-requests', undefined, { email: 'nope@company.internal', password: 'password123', workspaceName: 'Nope', teamCount: 2 });
       const list = JSON.parse((await call('GET', '/api/access-requests', adminToken)).payload);

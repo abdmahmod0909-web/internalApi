@@ -21,6 +21,7 @@ import {
   Sparkles,
   LogIn,
   LogOut,
+  Inbox,
   Cloud,
   CloudOff,
   Users,
@@ -60,6 +61,9 @@ export const Navbar: React.FC = () => {
     getUserPermissions,
     serverUrl,
     setLoginModalOpen,
+    setRequestsModalOpen,
+    accessRequests,
+    teamLimitRequests,
     setTeamModalOpen,
     setProfileModalOpen,
     setCloudSettingsOpen,
@@ -72,6 +76,13 @@ export const Navbar: React.FC = () => {
 
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
+
+  // Notification count: requests still waiting for an admin (rejected ones don't count)
+  const pendingRequestCount =
+    currentUser?.role === 'admin'
+      ? accessRequests.filter((r) => r.status === 'pending').length +
+        teamLimitRequests.filter((r) => r.status === 'pending').length
+      : 0;
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const currentWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || {
@@ -395,6 +406,14 @@ export const Navbar: React.FC = () => {
               >
                 {currentUser.role.replace('_', ' ')}
               </span>
+              {pendingRequestCount > 0 && (
+                <span
+                  className="min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center"
+                  title={`${pendingRequestCount} request${pendingRequestCount === 1 ? '' : 's'} waiting for review`}
+                >
+                  {pendingRequestCount}
+                </span>
+              )}
               <ChevronDown className="w-3 h-3 text-gray-500" />
             </button>
 
@@ -434,6 +453,27 @@ export const Navbar: React.FC = () => {
                   >
                     <Users className="w-3.5 h-3.5" />
                     <span>{currentUser.role === 'admin' ? 'User Management (Admin)' : 'My Team Users'}</span>
+                  </button>
+                )}
+
+                {/* Requests: admins review them; sub admins ask for a larger team */}
+                {(currentUser.role === 'admin' || (currentUser.role === 'sub_admin' && currentUser.teamLimit != null)) && (
+                  <button
+                    onClick={() => {
+                      setIsUserMenuOpen(false);
+                      setRequestsModalOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-gray-800 text-gray-300 hover:text-white transition-colors"
+                  >
+                    <span className="flex items-center space-x-2">
+                      <Inbox className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{currentUser.role === 'admin' ? 'Requests' : 'Request Larger Team'}</span>
+                    </span>
+                    {pendingRequestCount > 0 && (
+                      <span className="min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                        {pendingRequestCount}
+                      </span>
+                    )}
                   </button>
                 )}
 

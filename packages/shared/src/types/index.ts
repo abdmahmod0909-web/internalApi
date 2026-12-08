@@ -373,6 +373,23 @@ export interface AccessRequest {
   reviewedBy?: string;
 }
 
+/** A sub admin asking an administrator for a larger team limit. */
+export interface TeamLimitRequest {
+  id: string;
+  userId: string;
+  /** Filled in by the server when listing */
+  userEmail?: string;
+  userName?: string;
+  /** The limit the sub admin had when asking */
+  currentLimit?: number;
+  requestedLimit: number;
+  note?: string;
+  status: AccessRequestStatus;
+  createdAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
+
 const ALL_PERMISSION_KEYS: PermissionKey[] = PERMISSION_CATALOG.map((p) => p.key);
 
 function allPermissions(value: boolean): UserPermissions {

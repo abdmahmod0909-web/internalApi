@@ -18,6 +18,7 @@ User,
 UserRole,
 UserPermissions,
 AccessRequest,
+TeamLimitRequest,
 CollectionVariable,
 } from '@internalapi/shared';
 import { executeScript, interpolateVariables, interpolateDeep, resolveUserPermissions } from '@internalapi/shared';
@@ -1065,6 +1066,14 @@ isProfileModalOpen: boolean;
 isCloudSettingsOpen: boolean;
 teamUsers: User[];
 accessRequests: AccessRequest[];
+teamLimitRequests: TeamLimitRequest[];
+isRequestsModalOpen: boolean;
+setRequestsModalOpen: (open: boolean) => void;
+/** Loads account and team-limit requests for whoever may see them */
+fetchRequestsAction: () => Promise<void>;
+submitTeamLimitRequestAction: (data: { requestedLimit: number; note?: string }) => Promise<{ success: boolean; error?: string }>;
+approveTeamLimitRequestAction: (id: string, teamLimit?: number) => Promise<{ success: boolean; error?: string }>;
+rejectTeamLimitRequestAction: (id: string) => Promise<{ success: boolean; error?: string }>;
 syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
 syncMessage: string;
 
@@ -1265,6 +1274,8 @@ const SIGNED_OUT_STATE = {
   currentUser: null,
   authToken: null,
   teamUsers: [],
+  accessRequests: [],
+  teamLimitRequests: [],
   collections: [],
   workspaces: [],
   environments: [],
@@ -1469,6 +1480,77 @@ isCloudSettingsOpen: false,
 isProfileModalOpen: false,
 teamUsers: [],
 accessRequests: [],
+teamLimitRequests: [],
+isRequestsModalOpen: false,
+setRequestsModalOpen: (open: boolean) => set({ isRequestsModalOpen: open }),
+
+fetchRequestsAction: async () => {
+const user = get().currentUser;
+if (!user || !getAuthToken()) return;
+if (user.role !== 'admin' && user.role !== 'sub_admin') return;
+try {
+if (user.role === 'admin') await get().fetchAccessRequestsAction();
+const res = await apiFetch('/api/team-limit-requests');
+if (!res.ok) return;
+const list = await res.json();
+if (Array.isArray(list) && JSON.stringify(list) !== JSON.stringify(get().teamLimitRequests)) {
+set({ teamLimitRequests: list });
+}
+} catch (e) {
+console.error('Failed to fetch requests:', e);
+}
+},
+
+submitTeamLimitRequestAction: async (data) => {
+try {
+const res = await apiFetch('/api/team-limit-requests', {
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+body: JSON.stringify(data),
+});
+const body = await res.json().catch(() => ({}));
+if (!res.ok) {
+return { success: false, error: body.message || body.error || 'Failed to send request' };
+}
+await get().fetchRequestsAction();
+return { success: true };
+} catch (err: any) {
+return { success: false, error: err.message || 'Network error sending request' };
+}
+},
+
+approveTeamLimitRequestAction: async (id, teamLimit) => {
+try {
+const res = await apiFetch(`/api/team-limit-requests/${id}/approve`, {
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+body: JSON.stringify(teamLimit !== undefined ? { teamLimit } : {}),
+});
+const body = await res.json().catch(() => ({}));
+if (!res.ok) {
+return { success: false, error: body.message || body.error || 'Failed to approve request' };
+}
+await Promise.all([get().fetchRequestsAction(), get().fetchTeamUsersAction()]);
+return { success: true };
+} catch (err: any) {
+return { success: false, error: err.message || 'Network error approving request' };
+}
+},
+
+rejectTeamLimitRequestAction: async (id) => {
+try {
+const res = await apiFetch(`/api/team-limit-requests/${id}/reject`, { method: 'POST' });
+const body = await res.json().catch(() => ({}));
+if (!res.ok) {
+return { success: false, error: body.message || body.error || 'Failed to reject request' };
+}
+await get().fetchRequestsAction();
+return { success: true };
+} catch (err: any) {
+return { success: false, error: err.message || 'Network error rejecting request' };
+}
+},
+
 syncStatus: 'idle',
 syncMessage: '',
 
@@ -1652,7 +1734,9 @@ try {
 const res = await apiFetch('/api/access-requests');
 if (!res.ok) return;
 const list = await res.json();
-if (Array.isArray(list)) set({ accessRequests: list });
+if (Array.isArray(list) && JSON.stringify(list) !== JSON.stringify(get().accessRequests)) {
+set({ accessRequests: list });
+}
 } catch (e) {
 console.error('Failed to fetch access requests:', e);
 }
@@ -2034,6 +2118,9 @@ get().fetchOtaThemes();
   setStoredItem('internalapi_collections', JSON.stringify(collections));
   setStoredItem('internalapi_environments', JSON.stringify(environments));
 
+  // Pending requests drive the notification count in the navbar
+  void get().fetchRequestsAction();
+
   // Trigger background OTA check for lightweight UI & theme updates
   get().checkOtaUpdates();
 } catch (e) {
@@ -2053,6 +2140,8 @@ loadCollections: async () => {
 if (!getAuthToken()) return;
 // Pick up permission changes made by an admin since sign-in
 void get().refreshCurrentUser();
+// Keeps the pending-request notification count current
+void get().fetchRequestsAction();
 const { activeWorkspaceId, activeEnvironmentId } = get();
 const envParam = activeEnvironmentId ? `&environmentId=${activeEnvironmentId}` : '';
 try {

@@ -555,8 +555,12 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     if (!request) {
       throw app.httpErrors.notFound('Request not found');
     }
-    if (request.status !== 'pending') {
-      throw app.httpErrors.badRequest(`This request was already ${request.status}`);
+    // A rejected request can still be approved later
+    if (request.status === 'approved') {
+      throw app.httpErrors.badRequest('This request was already approved');
+    }
+    if (!request.passwordHash || !request.salt) {
+      throw app.httpErrors.badRequest('This request can no longer be approved. Ask the user to submit a new one.');
     }
     if (db.getUserByEmail(request.email)) {
       throw app.httpErrors.conflict(`User with email "${request.email}" already exists`);
@@ -601,6 +605,71 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
       throw app.httpErrors.badRequest(`This request was already ${request.status}`);
     }
     db.reviewAccessRequest(id, 'rejected', (req as any).user?.id);
+    return { success: true };
+  });
+
+  // ---------------------------------------------------------------------
+  // Team limit requests: a sub admin asks an admin for a larger team
+  // ---------------------------------------------------------------------
+  app.post('/api/team-limit-requests', { onRequest: [(app as any).requireUserManager] }, async (req) => {
+    const actor = (req as any).actor;
+    const body = (req.body || {}) as { requestedLimit?: number | string; note?: string };
+    if (actor.role !== 'sub_admin') {
+      throw app.httpErrors.forbidden('Only sub admins can request a larger team');
+    }
+    if (actor.teamLimit == null) {
+      throw app.httpErrors.badRequest('Your account has no team limit');
+    }
+    const requestedLimit = Number(body.requestedLimit);
+    if (!Number.isInteger(requestedLimit) || requestedLimit <= actor.teamLimit || requestedLimit > 10000) {
+      throw app.httpErrors.badRequest(`Requested team count must be a whole number above your current limit (${actor.teamLimit})`);
+    }
+    const note = String(body.note || '').trim().slice(0, 500);
+    if (db.getTeamLimitRequests(actor.id).some((r) => r.status === 'pending')) {
+      throw app.httpErrors.conflict('You already have a request waiting for review');
+    }
+    return db.createTeamLimitRequest({ userId: actor.id, currentLimit: actor.teamLimit, requestedLimit, note });
+  });
+
+  // Admins see every request; a sub admin sees only their own
+  app.get('/api/team-limit-requests', { onRequest: [(app as any).requireUserManager] }, async (req) => {
+    const actor = (req as any).actor;
+    return actor.role === 'admin' ? db.getTeamLimitRequests() : db.getTeamLimitRequests(actor.id);
+  });
+
+  app.post('/api/team-limit-requests/:id/approve', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body || {}) as { teamLimit?: number | string };
+    const request = db.getTeamLimitRequest(id);
+    if (!request) {
+      throw app.httpErrors.notFound('Request not found');
+    }
+    // A rejected request can still be approved later
+    if (request.status === 'approved') {
+      throw app.httpErrors.badRequest('This request was already approved');
+    }
+    const teamLimit = body.teamLimit !== undefined && body.teamLimit !== '' ? Number(body.teamLimit) : request.requestedLimit;
+    if (!Number.isInteger(teamLimit) || teamLimit < 0) {
+      throw app.httpErrors.badRequest('Team limit must be a whole number');
+    }
+    const updated = db.updateUser(request.userId, { teamLimit });
+    if (!updated) {
+      throw app.httpErrors.notFound('The user who made this request no longer exists');
+    }
+    db.reviewTeamLimitRequest(id, 'approved', (req as any).user?.id);
+    return { success: true, user: updated };
+  });
+
+  app.post('/api/team-limit-requests/:id/reject', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const request = db.getTeamLimitRequest(id);
+    if (!request) {
+      throw app.httpErrors.notFound('Request not found');
+    }
+    if (request.status !== 'pending') {
+      throw app.httpErrors.badRequest(`This request was already ${request.status}`);
+    }
+    db.reviewTeamLimitRequest(id, 'rejected', (req as any).user?.id);
     return { success: true };
   });
 
