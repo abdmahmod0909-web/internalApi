@@ -823,4 +823,54 @@ describe('Fastify Server Integration Tests', () => {
       await call('DELETE', `/api/workspaces/${wsId}`, adminToken);
     });
   });
+  describe('Rate limiting', () => {
+    const post = (url: string, payload: any, remoteAddress: string) =>
+      app.inject({ method: 'POST', url, payload, remoteAddress });
+
+    it('blocks repeated account requests for the same email', async () => {
+      const payload = { email: 'spam@company.internal', password: 'password123', workspaceName: 'Spam', teamCount: 2 };
+      expect((await post('/api/access-requests', payload, '10.9.0.1')).statusCode).toBe(200);
+      expect((await post('/api/access-requests', payload, '10.9.0.1')).statusCode).toBe(409);
+      expect((await post('/api/access-requests', payload, '10.9.0.1')).statusCode).toBe(409);
+      // Fourth attempt within the hour is refused outright, even from another address
+      const blocked = await post('/api/access-requests', payload, '10.9.0.2');
+      expect(blocked.statusCode).toBe(429);
+      expect(blocked.headers['retry-after']).toBeDefined();
+
+      const list = JSON.parse(
+        (await app.inject({ method: 'GET', url: '/api/access-requests', headers: { authorization: `Bearer ${adminToken}` } })).payload
+      );
+      const req = list.find((r: any) => r.email === 'spam@company.internal');
+      await app.inject({ method: 'POST', url: `/api/access-requests/${req.id}/reject`, headers: { authorization: `Bearer ${adminToken}` } });
+    });
+
+    it('blocks one address sending many account requests with different emails', async () => {
+      let last = 0;
+      for (let i = 0; i < 11; i++) {
+        // Invalid on purpose: nothing is stored, but every attempt counts
+        last = (await post('/api/access-requests', { email: `flood${i}@company.internal`, password: 'x', workspaceName: 'F', teamCount: 1 }, '10.9.0.3')).statusCode;
+      }
+      expect(last).toBe(429);
+    });
+
+    it('a rejected email cannot ask again straight away', async () => {
+      const res = await post(
+        '/api/access-requests',
+        { email: 'nope@company.internal', password: 'password123', workspaceName: 'Again', teamCount: 2 },
+        '10.9.0.4'
+      );
+      expect(res.statusCode).toBe(429);
+    });
+
+    it('blocks password guessing against one account', async () => {
+      let last = 0;
+      for (let i = 0; i < 9; i++) {
+        last = (await post('/api/auth/login', { email: 'victim@company.internal', password: `guess-${i}` }, '10.9.0.5')).statusCode;
+      }
+      expect(last).toBe(429);
+      // Other accounts and other addresses are unaffected
+      expect((await post('/api/auth/login', { email: 'other@company.internal', password: 'x' }, '10.9.0.5')).statusCode).toBe(401);
+      expect((await post('/api/auth/login', { email: 'victim@company.internal', password: 'x' }, '10.9.0.6')).statusCode).toBe(401);
+    });
+  });
 });

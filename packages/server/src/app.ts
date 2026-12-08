@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import { interpolateDeep, PERMISSION_CATALOG, ITEM_PERMISSION_KEYS } from '@internalapi/shared';
 import type { ApiRequestData, UserPermissions, UserRole } from '@internalapi/shared';
 import { db, verifyPassword } from './storage/db.js';
+import { RateLimiter, RATE_LIMITS, getClientIp } from './security/rate-limit.js';
+import type { RateLimitRule } from './security/rate-limit.js';
 import {
   testDatabaseConnection,
   getRemoteCollections,
@@ -57,6 +59,31 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     limits: {
       fileSize: 30 * 1024 * 1024, // 30MB
     },
+  });
+
+  // ---------------------------------------------------------------------
+  // Rate limiting: brute-force and flood protection.
+  // Skipped on the desktop's own embedded server, which only serves its user.
+  // ---------------------------------------------------------------------
+  const rateLimiter = new RateLimiter();
+  const enforceRateLimit = (reply: any, key: string, rule: RateLimitRule, message: string): void => {
+    if (isDesktop) return;
+    const result = rateLimiter.hit(key, rule);
+    if (!result.allowed) {
+      reply.header('Retry-After', String(result.retryAfterSec));
+      const minutes = Math.ceil(result.retryAfterSec / 60);
+      throw app.httpErrors.tooManyRequests(`${message} Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`);
+    }
+  };
+
+  // One address cannot flood the API as a whole
+  app.addHook('onRequest', async (req, reply) => {
+    if (isDesktop || !req.raw.url?.startsWith('/api')) return;
+    const result = rateLimiter.hit(`api:${getClientIp(req)}`, RATE_LIMITS.apiPerIp);
+    if (!result.allowed) {
+      reply.header('Retry-After', String(result.retryAfterSec));
+      reply.status(429).send({ statusCode: 429, error: 'Too Many Requests', message: 'Too many requests. Please slow down.' });
+    }
   });
 
   // Seed default initial admin account if users table is empty
@@ -211,13 +238,19 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
   // =========================================================================
 
   // Login only (public)
-  app.post('/api/auth/login', async (req) => {
+  app.post('/api/auth/login', { bodyLimit: 16 * 1024 }, async (req, reply) => {
     const body = req.body as { email?: string; password?: string };
     if (!body?.email || !body?.password) {
       throw app.httpErrors.badRequest('Email and password are required');
     }
 
-    const normalizedEmail = body.email.trim().toLowerCase();
+    const normalizedEmail = String(body.email).trim().toLowerCase().slice(0, 200);
+    // Password guessing: cap attempts per address, and per account from that address
+    const ip = getClientIp(req);
+    const loginKey = `login:${ip}:${normalizedEmail}`;
+    enforceRateLimit(reply, `login:${ip}`, RATE_LIMITS.loginPerIp, 'Too many sign-in attempts.');
+    enforceRateLimit(reply, loginKey, RATE_LIMITS.loginPerIpAndEmail, 'Too many sign-in attempts for this account.');
+
     const user = db.getUserByEmail(normalizedEmail);
     if (!user) {
       throw app.httpErrors.unauthorized('Invalid email or password');
@@ -238,6 +271,9 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     if (!user.isActive) {
       throw app.httpErrors.forbidden('Account is deactivated. Please contact your administrator.');
     }
+
+    // A correct password clears the failed-attempt count for this account
+    rateLimiter.reset(loginKey);
 
     const userPerms = db.resolvePermissions(user);
     const token = app.jwt.sign({
@@ -507,9 +543,18 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
   // ---------------------------------------------------------------------
   const MAX_PENDING_ACCESS_REQUESTS = 200;
 
-  app.post('/api/access-requests', async (req) => {
+  const REJECTED_REQUEST_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+  app.post('/api/access-requests', { bodyLimit: 16 * 1024 }, async (req, reply) => {
     const body = req.body as { email?: string; password?: string; workspaceName?: string; teamCount?: number | string };
-    const email = String(body?.email || '').trim().toLowerCase();
+    const email = String(body?.email || '').trim().toLowerCase().slice(0, 200);
+
+    // Every attempt counts, valid or not, so hammering the form gets blocked
+    enforceRateLimit(reply, `access-req:ip:${getClientIp(req)}`, RATE_LIMITS.accessRequestPerIp, 'Too many account requests from this network.');
+    if (email) {
+      enforceRateLimit(reply, `access-req:email:${email}`, RATE_LIMITS.accessRequestPerEmail, 'Too many requests for this email.');
+    }
+
     const workspaceName = String(body?.workspaceName || '').trim();
     const teamCount = Number(body?.teamCount);
 
@@ -526,9 +571,21 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
       throw app.httpErrors.badRequest('Team count must be a whole number between 1 and 500');
     }
 
-    const pending = db.getAccessRequests().filter((r) => r.status === 'pending');
+    const allRequests = db.getAccessRequests();
+    const pending = allRequests.filter((r) => r.status === 'pending');
     if (db.getUserByEmail(email) || pending.some((r) => r.email === email)) {
       throw app.httpErrors.conflict('An account or a pending request already exists for this email');
+    }
+    // A rejected email cannot simply ask again straight away (stored, so it
+    // holds across server instances and restarts)
+    const recentlyRejected = allRequests.some(
+      (r) =>
+        r.email === email &&
+        r.status === 'rejected' &&
+        Date.now() - new Date(r.reviewedAt || r.createdAt).getTime() < REJECTED_REQUEST_COOLDOWN_MS
+    );
+    if (recentlyRejected) {
+      throw app.httpErrors.tooManyRequests('A request for this email was rejected recently. Please wait a day or contact an administrator.');
     }
     if (pending.length >= MAX_PENDING_ACCESS_REQUESTS) {
       throw app.httpErrors.tooManyRequests('Too many requests are waiting for review. Please try again later.');
@@ -611,7 +668,7 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
   // ---------------------------------------------------------------------
   // Team limit requests: a sub admin asks an admin for a larger team
   // ---------------------------------------------------------------------
-  app.post('/api/team-limit-requests', { onRequest: [(app as any).requireUserManager] }, async (req) => {
+  app.post('/api/team-limit-requests', { onRequest: [(app as any).requireUserManager] }, async (req, reply) => {
     const actor = (req as any).actor;
     const body = (req.body || {}) as { requestedLimit?: number | string; note?: string };
     if (actor.role !== 'sub_admin') {
@@ -625,6 +682,7 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
       throw app.httpErrors.badRequest(`Requested team count must be a whole number above your current limit (${actor.teamLimit})`);
     }
     const note = String(body.note || '').trim().slice(0, 500);
+    enforceRateLimit(reply, `team-limit-req:${actor.id}`, RATE_LIMITS.teamLimitRequestPerUser, 'Too many team count requests.');
     if (db.getTeamLimitRequests(actor.id).some((r) => r.status === 'pending')) {
       throw app.httpErrors.conflict('You already have a request waiting for review');
     }
