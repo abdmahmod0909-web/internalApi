@@ -439,10 +439,12 @@ export async function executeProxyRequest(
           let nextPayload = payload;
           const nextHeaders = { ...hopHeaders };
 
-          // 303 always -> GET; 301/302 -> GET for non-GET/HEAD (browser/curl behaviour)
+          // 303 always -> GET; 301/302 -> GET for non-GET/HEAD (browser/curl behaviour).
+          // QUERY is safe/idempotent, so it is re-sent with its body on 301/302.
+          const keepsMethod = method === 'GET' || method === 'HEAD' || method === 'QUERY';
           if (
             status === 303 ||
-            ((status === 301 || status === 302) && method !== 'GET' && method !== 'HEAD')
+            ((status === 301 || status === 302) && !keepsMethod)
           ) {
             if (method !== 'HEAD') nextMethod = 'GET';
             nextPayload = undefined;

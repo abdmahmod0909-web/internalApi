@@ -738,8 +738,11 @@ body {
 .bg-gray-950\\/95,
 .bg-gray-950\\/90,
 .bg-gray-950\\/80,
+.bg-gray-950\\/70,
 .bg-gray-950\\/60,
-.bg-gray-950\\/40 {
+.bg-gray-950\\/50,
+.bg-gray-950\\/40,
+.bg-gray-950\\/30 {
   background-color: ${c.bgBase} !important;
 }
 
@@ -747,14 +750,21 @@ body {
 .bg-gray-900\\/95,
 .bg-gray-900\\/90,
 .bg-gray-900\\/80,
-.bg-gray-900\\/60 {
+.bg-gray-900\\/70,
+.bg-gray-900\\/60,
+.bg-gray-900\\/50,
+.bg-gray-900\\/40,
+.bg-gray-900\\/30 {
   background-color: ${c.bgSurface} !important;
 }
 
 .bg-gray-800,
+.bg-gray-800\\/90,
 .bg-gray-800\\/80,
+.bg-gray-800\\/70,
 .bg-gray-800\\/60,
-.bg-gray-800\\/50 {
+.bg-gray-800\\/50,
+.bg-gray-800\\/30 {
   background-color: ${c.bgElevated} !important;
 }
 

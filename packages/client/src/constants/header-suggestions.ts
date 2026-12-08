@@ -44,7 +44,7 @@ export const STANDARD_HEADERS: HeaderDefinition[] = [
   {
     key: 'Access-Control-Request-Method',
     description: 'Used when issuing a preflight request to indicate HTTP method to be used',
-    commonValues: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    commonValues: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'QUERY'],
   },
   {
     key: 'Age',

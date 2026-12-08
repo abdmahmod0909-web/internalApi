@@ -15,6 +15,8 @@ function getMethodBadgeColor(method: HttpMethod | string): string {
       return 'text-purple-400 bg-purple-500/10 border-purple-500/20';
     case 'DELETE':
       return 'text-rose-400 bg-rose-500/10 border-rose-500/20';
+    case 'QUERY':
+      return 'text-cyan-400 bg-cyan-500/10 border-cyan-500/20';
     default:
       return 'text-gray-400 bg-gray-500/10 border-gray-500/20';
   }

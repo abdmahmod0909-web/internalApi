@@ -28,7 +28,7 @@ import {
   HelpCircle,
 } from 'lucide-react';
 
-const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 
 export const FlowBuilder: React.FC = () => {
   const {
@@ -575,8 +575,8 @@ export const FlowBuilder: React.FC = () => {
                             />
                           </div>
 
-                          {/* Body Type & Body Content (if POST, PUT, PATCH) */}
-                          {['POST', 'PUT', 'PATCH'].includes(node.config.method || '') && (
+                          {/* Body Type & Body Content (if POST, PUT, PATCH, QUERY) */}
+                          {['POST', 'PUT', 'PATCH', 'QUERY'].includes(node.config.method || '') && (
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between text-[11px] text-gray-400">
                                 <span>Request Body (JSON)</span>

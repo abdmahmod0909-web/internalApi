@@ -9,7 +9,7 @@ import { isCurlCommand, parseCurlCommand, generateCurlCommand } from '@internala
 import type { HttpMethod, BodyType, AuthType } from '@internalapi/shared';
 import { VariableHighlightedInput } from '../common/VariableHighlightedInput.js';
 
-const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 
 export const RequestBuilder: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState<'params' | 'auth' | 'headers' | 'body' | 'prereq' | 'tests' | 'settings'>('params');
@@ -412,7 +412,7 @@ export const RequestBuilder: React.FC = () => {
               onChange={(e) =>
                 updateActiveRequest((prev) => ({ ...prev, method: e.target.value as HttpMethod }))
               }
-              className={`bg-gray-800/90 hover:bg-gray-750 border border-gray-700 font-bold text-xs px-2.5 py-1.5 rounded-md outline-none cursor-pointer shrink-0 transition-colors my-0.5 ml-0.5 ${
+              className={`bg-gray-800 hover:bg-gray-700 border border-gray-700 font-bold text-xs px-2.5 py-1.5 rounded-md outline-none cursor-pointer shrink-0 transition-colors my-0.5 ml-0.5 ${
                 req.method === 'GET'
                   ? 'text-emerald-400'
                   : req.method === 'POST'
@@ -423,6 +423,8 @@ export const RequestBuilder: React.FC = () => {
                   ? 'text-rose-400'
                   : req.method === 'PATCH'
                   ? 'text-purple-400'
+                  : req.method === 'QUERY'
+                  ? 'text-cyan-400'
                   : 'text-gray-300'
               }`}
             >

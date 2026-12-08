@@ -309,6 +309,9 @@ html.theme-light .text-purple-400 {
 html.theme-light .text-rose-400 {
   color: #dc2626 !important; /* DELETE */
 }
+html.theme-light .text-cyan-400 {
+  color: #0e7490 !important; /* QUERY */
+}
 
 /* 9. Response Status Badges & Chips */
 html.theme-light .bg-emerald-950 {
