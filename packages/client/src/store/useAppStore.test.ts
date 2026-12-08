@@ -169,7 +169,7 @@ describe('Client Zustand Store', () => {
         role: 'editor',
         isActive: true,
         createdAt: '2026-01-01',
-        permissions: { canAdd: true, canEdit: true, canDelete: false },
+        permissions: { canAdd: true, canEdit: true, canDelete: false } as any,
       },
     });
 

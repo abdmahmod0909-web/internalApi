@@ -1,6 +1,142 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../../store/useAppStore.js';
-import { LogIn, Server, Eye, EyeOff, ShieldCheck, AlertCircle, X, CheckCircle2 } from 'lucide-react';
+import { LogIn, Server, Eye, EyeOff, ShieldCheck, AlertCircle, X, CheckCircle2, UserPlus } from 'lucide-react';
+
+const inputClass =
+  'w-full px-3 py-2 text-xs bg-gray-950 border border-gray-800 rounded-md text-gray-100 placeholder-gray-500 focus:outline-none focus:border-orange-500 transition-colors';
+
+/** Ask an administrator for a sub admin account. Nothing is created until they approve. */
+const AccessRequestForm: React.FC = () => {
+  const submitAccessRequestAction = useAppStore((s) => s.submitAccessRequestAction);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [teamCount, setTeamCount] = useState('5');
+  const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const count = Number(teamCount);
+    if (!Number.isInteger(count) || count < 1 || count > 500) {
+      setError('Team count must be a whole number between 1 and 500');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters long');
+      return;
+    }
+    setIsSending(true);
+    const res = await submitAccessRequestAction({
+      email: email.trim(),
+      password,
+      workspaceName: workspaceName.trim(),
+      teamCount: count,
+    });
+    setIsSending(false);
+    if (res.success) {
+      setSent(true);
+      setPassword('');
+    } else {
+      setError(res.error || 'Failed to send request');
+    }
+  };
+
+  if (sent) {
+    return (
+      <div className="p-6 space-y-3 text-center">
+        <div className="w-10 h-10 mx-auto rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
+          <CheckCircle2 className="w-5 h-5" />
+        </div>
+        <h3 className="text-sm font-semibold text-gray-100">Request sent</h3>
+        <p className="text-xs text-gray-400 leading-relaxed">
+          An administrator will review it. Once approved, sign in with <span className="font-mono text-gray-200">{email}</span> and
+          the password you just chose.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="p-6 space-y-4">
+      {error && (
+        <div className="flex items-start space-x-2.5 p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div className="space-y-1.5">
+        <label className="text-xs font-medium text-gray-300">Email Address</label>
+        <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" className={inputClass} />
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="text-xs font-medium text-gray-300">Password</label>
+        <input
+          type="password"
+          required
+          minLength={6}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="At least 6 characters"
+          className={`${inputClass} font-mono`}
+        />
+      </div>
+
+      <div className="grid grid-cols-3 gap-3">
+        <div className="col-span-2 space-y-1.5">
+          <label className="text-xs font-medium text-gray-300">Workspace Name</label>
+          <input
+            type="text"
+            required
+            maxLength={80}
+            value={workspaceName}
+            onChange={(e) => setWorkspaceName(e.target.value)}
+            placeholder="e.g. Payments Team"
+            className={inputClass}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-gray-300">Team Count</label>
+          <input
+            type="number"
+            required
+            min={1}
+            max={500}
+            value={teamCount}
+            onChange={(e) => setTeamCount(e.target.value)}
+            className={inputClass}
+          />
+        </div>
+      </div>
+
+      <button
+        type="submit"
+        disabled={isSending}
+        className="w-full mt-2 py-2 px-4 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white text-xs font-semibold rounded-md shadow transition-colors flex items-center justify-center space-x-2"
+      >
+        {isSending ? (
+          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+        ) : (
+          <>
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Send Request</span>
+          </>
+        )}
+      </button>
+
+      <div className="pt-2 border-t border-gray-800/80 flex items-start space-x-2 text-[11px] text-gray-500">
+        <ShieldCheck className="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
+        <span>
+          A sub admin manages their own workspace and team. Your account is created only after an administrator approves this request.
+        </span>
+      </div>
+    </form>
+  );
+};
 
 export const LoginModal: React.FC = () => {
   const {
@@ -18,6 +154,7 @@ export const LoginModal: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [mode, setMode] = useState<'signin' | 'request'>('signin');
 
   if (!isLoginModalOpen) return null;
 
@@ -71,7 +208,28 @@ export const LoginModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Form Body */}
+        {/* Sign in / request an account */}
+        <div className="flex border-b border-gray-800 text-xs font-medium">
+          {([
+            ['signin', 'Sign In'],
+            ['request', 'Request Sub Admin Account'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMode(id)}
+              className={`flex-1 py-2.5 border-b-2 transition-colors ${
+                mode === id ? 'border-orange-500 text-orange-400' : 'border-transparent text-gray-400 hover:text-gray-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {mode === 'request' ? (
+          <AccessRequestForm />
+        ) : (
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {error && (
             <div className="flex items-start space-x-2.5 p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
@@ -177,6 +335,7 @@ export const LoginModal: React.FC = () => {
             </span>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

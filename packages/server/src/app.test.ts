@@ -323,7 +323,7 @@ describe('Fastify Server Integration Tests', () => {
       expect(res.statusCode).toBe(200);
       const user = JSON.parse(res.payload);
       expect(user.email).toBe('perms.test@company.internal');
-      expect(user.permissions).toEqual({
+      expect(user.permissions).toMatchObject({
         canAdd: true,
         canEdit: false,
         canDelete: false,
@@ -344,7 +344,7 @@ describe('Fastify Server Integration Tests', () => {
       expect(loginRes.statusCode).toBe(200);
       const data = JSON.parse(loginRes.payload);
       permsUserToken = data.token;
-      expect(data.user.permissions).toEqual({
+      expect(data.user.permissions).toMatchObject({
         canAdd: true,
         canEdit: false,
         canDelete: false,
@@ -417,7 +417,7 @@ describe('Fastify Server Integration Tests', () => {
 
       expect(updateRes.statusCode).toBe(200);
       const updated = JSON.parse(updateRes.payload);
-      expect(updated.permissions).toEqual({
+      expect(updated.permissions).toMatchObject({
         canAdd: true,
         canEdit: true,
         canDelete: true,
@@ -533,6 +533,257 @@ describe('Fastify Server Integration Tests', () => {
         headers: { authorization: `Bearer ${adminToken}` },
       });
       expect(delRes.statusCode).toBe(200);
+    });
+  });
+  describe('Sub Admin: scoped users and team workspaces', () => {
+    const call = (method: string, url: string, token: string, payload?: any) =>
+      app.inject({ method: method as any, url, headers: { authorization: `Bearer ${token}` }, payload });
+    const login = async (email: string, password: string) => {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
+      return JSON.parse(res.payload);
+    };
+
+    let wsA: string;
+    let wsB: string;
+    let subToken: string;
+    let subId: string;
+    let editorToken: string;
+    let adminMemberId: string;
+    let memberId: string;
+    let childWsId: string;
+
+    it('admin sets up two workspaces, a sub admin on A and an editor on A', async () => {
+      wsA = JSON.parse((await call('POST', '/api/workspaces', adminToken, { name: 'Team A' })).payload).id;
+      wsB = JSON.parse((await call('POST', '/api/workspaces', adminToken, { name: 'Team B' })).payload).id;
+
+      const sub = await call('POST', '/api/users', adminToken, {
+        email: 'sub.admin@company.internal',
+        name: 'Sub Admin',
+        password: 'password123',
+        role: 'sub_admin',
+        workspaceIds: [wsA],
+      });
+      expect(sub.statusCode).toBe(200);
+      const subUser = JSON.parse(sub.payload);
+      subId = subUser.id;
+      expect(subUser.role).toBe('sub_admin');
+      expect(subUser.permissions.canAddUsers).toBe(true);
+      expect(subUser.permissions.canCreateWorkspaces).toBe(true);
+
+      const ed = await call('POST', '/api/users', adminToken, {
+        email: 'admin.member@company.internal',
+        name: 'Admin Member',
+        password: 'password123',
+        role: 'editor',
+        workspaceIds: [wsA],
+      });
+      adminMemberId = JSON.parse(ed.payload).id;
+      // Management permissions never apply to editors
+      expect(JSON.parse(ed.payload).permissions.canCreateWorkspaces).toBe(false);
+
+      subToken = (await login('sub.admin@company.internal', 'password123')).token;
+      editorToken = (await login('admin.member@company.internal', 'password123')).token;
+    });
+
+    it('editor cannot create workspaces or list users', async () => {
+      expect((await call('POST', '/api/workspaces', editorToken, { name: 'Nope' })).statusCode).toBe(403);
+      expect((await call('GET', '/api/users', editorToken)).statusCode).toBe(403);
+    });
+
+    it('sub admin sees only their own workspace', async () => {
+      const list = JSON.parse((await call('GET', '/api/workspaces', subToken)).payload);
+      expect(list.map((w: any) => w.id)).toEqual([wsA]);
+      expect((await call('GET', `/api/collections?workspaceId=${wsB}`, subToken)).statusCode).toBe(403);
+    });
+
+    it('sub admin adds users only as editor/viewer and only inside their workspaces', async () => {
+      expect(
+        (await call('POST', '/api/users', subToken, {
+          email: 'x1@company.internal', name: 'X', password: 'password123', role: 'admin',
+        })).statusCode
+      ).toBe(403);
+      expect(
+        (await call('POST', '/api/users', subToken, {
+          email: 'x2@company.internal', name: 'X', password: 'password123', role: 'sub_admin',
+        })).statusCode
+      ).toBe(403);
+      // Workspace B is outside the sub admin's reach
+      expect(
+        (await call('POST', '/api/users', subToken, {
+          email: 'x3@company.internal', name: 'X', password: 'password123', workspaceIds: [wsB],
+        })).statusCode
+      ).toBe(400);
+
+      const ok = await call('POST', '/api/users', subToken, {
+        email: 'team.member@company.internal',
+        name: 'Team Member',
+        password: 'password123',
+        role: 'editor',
+        workspaceIds: [wsA, wsB],
+        permissions: { canAdd: true, canEdit: true, canDelete: false, canAddUsers: true },
+      });
+      expect(ok.statusCode).toBe(200);
+      const member = JSON.parse(ok.payload);
+      memberId = member.id;
+      expect(member.workspaceIds).toEqual([wsA]);
+      expect(member.createdBy).toBe(subId);
+      expect(member.permissions.canDelete).toBe(false);
+      expect(member.permissions.canAddUsers).toBe(false);
+    });
+
+    it('sub admin sees only themselves and users they added, never admins', async () => {
+      const users = JSON.parse((await call('GET', '/api/users', subToken)).payload);
+      expect(users.map((u: any) => u.id).sort()).toEqual([subId, memberId].sort());
+      expect(users.some((u: any) => u.role === 'admin')).toBe(false);
+    });
+
+    it('sub admin cannot edit, reset or delete users they did not add', async () => {
+      expect((await call('PATCH', `/api/users/${adminMemberId}`, subToken, { name: 'Hacked' })).statusCode).toBe(404);
+      expect(
+        (await call('POST', `/api/users/${adminMemberId}/reset-password`, subToken, { newPassword: 'password999' })).statusCode
+      ).toBe(404);
+      expect((await call('DELETE', `/api/users/${adminMemberId}`, subToken)).statusCode).toBe(404);
+      // Nor promote their own users
+      expect((await call('PATCH', `/api/users/${memberId}`, subToken, { role: 'admin' })).statusCode).toBe(403);
+    });
+
+    it('a workspace created by the sub admin is a child shared only with their team', async () => {
+      const res = await call('POST', '/api/workspaces', subToken, { name: 'Team A - Mobile', parentId: wsA });
+      expect(res.statusCode).toBe(200);
+      const ws = JSON.parse(res.payload);
+      childWsId = ws.id;
+      expect(ws.parentId).toBe(wsA);
+      expect(ws.ownerId).toBe(subId);
+
+      // Under a workspace they do not belong to: refused
+      expect((await call('POST', '/api/workspaces', subToken, { name: 'Bad', parentId: wsB })).statusCode).toBe(403);
+
+      const memberToken = (await login('team.member@company.internal', 'password123')).token;
+      const memberWs = JSON.parse((await call('GET', '/api/workspaces', memberToken)).payload).map((w: any) => w.id);
+      expect(memberWs).toContain(childWsId);
+
+      // The editor on workspace A who is not on the sub admin's team does not get it
+      const otherWs = JSON.parse((await call('GET', '/api/workspaces', editorToken)).payload).map((w: any) => w.id);
+      expect(otherWs).not.toContain(childWsId);
+      expect((await call('GET', `/api/collections?workspaceId=${childWsId}`, editorToken)).statusCode).toBe(403);
+    });
+
+    it('sub admin deletes only workspaces they created', async () => {
+      expect((await call('DELETE', `/api/workspaces/${wsA}`, subToken)).statusCode).toBe(403);
+      const del = await call('DELETE', `/api/workspaces/${childWsId}`, subToken);
+      expect(JSON.parse(del.payload).success).toBe(true);
+      // The default workspace survives any delete
+      const all = JSON.parse((await call('GET', '/api/workspaces', adminToken)).payload);
+      expect(all.some((w: any) => w.isDefault)).toBe(true);
+    });
+
+    it('admin can switch off a sub admin permission', async () => {
+      const upd = await call('PATCH', `/api/users/${subId}`, adminToken, {
+        permissions: { canAdd: true, canEdit: true, canDelete: true, canAddUsers: true, canDeleteUsers: false, canCreateWorkspaces: false },
+      });
+      expect(upd.statusCode).toBe(200);
+      expect((await call('DELETE', `/api/users/${memberId}`, subToken)).statusCode).toBe(403);
+      expect((await call('POST', '/api/workspaces', subToken, { name: 'Nope', parentId: wsA })).statusCode).toBe(403);
+    });
+
+    it('cleans up', async () => {
+      for (const id of [memberId, adminMemberId, subId]) {
+        expect((await call('DELETE', `/api/users/${id}`, adminToken)).statusCode).toBe(200);
+      }
+      await call('DELETE', `/api/workspaces/${wsA}`, adminToken);
+      await call('DELETE', `/api/workspaces/${wsB}`, adminToken);
+    });
+  });
+  describe('Sub Admin account requests', () => {
+    const call = (method: string, url: string, token?: string, payload?: any) =>
+      app.inject({
+        method: method as any,
+        url,
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+        payload,
+      });
+    const email = 'requester@company.internal';
+    let requestId: string;
+    let subToken: string;
+    let subId: string;
+    let wsId: string;
+    let memberId: string;
+
+    it('anyone can submit a request, with validation', async () => {
+      expect((await call('POST', '/api/access-requests', undefined, { email: 'bad', password: 'password123', workspaceName: 'X', teamCount: 2 })).statusCode).toBe(400);
+      expect((await call('POST', '/api/access-requests', undefined, { email, password: 'password123', workspaceName: 'X', teamCount: 0 })).statusCode).toBe(400);
+
+      const ok = await call('POST', '/api/access-requests', undefined, {
+        email, password: 'password123', workspaceName: 'Payments Team', teamCount: 1,
+      });
+      expect(ok.statusCode).toBe(200);
+      // No duplicate while one is pending
+      expect(
+        (await call('POST', '/api/access-requests', undefined, { email, password: 'password123', workspaceName: 'Y', teamCount: 3 })).statusCode
+      ).toBe(409);
+      // Nothing exists yet: the requester cannot sign in
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password: 'password123' } })).statusCode).toBe(401);
+    });
+
+    it('only admins can list requests, and no password data is returned', async () => {
+      expect((await call('GET', '/api/access-requests')).statusCode).toBe(401);
+      const list = JSON.parse((await call('GET', '/api/access-requests', adminToken)).payload);
+      const mine = list.find((r: any) => r.email === email);
+      expect(mine.status).toBe('pending');
+      expect(mine.workspaceName).toBe('Payments Team');
+      expect(mine.teamCount).toBe(1);
+      expect(mine.passwordHash).toBeUndefined();
+      expect(mine.salt).toBeUndefined();
+      requestId = mine.id;
+    });
+
+    it('approval creates the workspace and a sub admin linked to it with the team limit', async () => {
+      const res = await call('POST', `/api/access-requests/${requestId}/approve`, adminToken, {
+        name: 'Requester',
+        permissions: { canAdd: true, canEdit: true, canDelete: true, canAddUsers: true, canDeleteUsers: true, canCreateWorkspaces: false },
+      });
+      expect(res.statusCode).toBe(200);
+      const { user, workspace } = JSON.parse(res.payload);
+      subId = user.id;
+      wsId = workspace.id;
+      expect(workspace.name).toBe('Payments Team');
+      expect(user.role).toBe('sub_admin');
+      expect(user.workspaceIds).toEqual([wsId]);
+      expect(user.teamLimit).toBe(1);
+      expect(user.permissions.canCreateWorkspaces).toBe(false);
+      // Cannot be approved twice
+      expect((await call('POST', `/api/access-requests/${requestId}/approve`, adminToken, {})).statusCode).toBe(400);
+
+      // Signs in with the password chosen in the request
+      const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password: 'password123' } });
+      expect(login.statusCode).toBe(200);
+      subToken = JSON.parse(login.payload).token;
+    });
+
+    it('the team limit caps how many users the sub admin can add', async () => {
+      const first = await call('POST', '/api/users', subToken, { email: 'm1@company.internal', name: 'M1', password: 'password123' });
+      expect(first.statusCode).toBe(200);
+      memberId = JSON.parse(first.payload).id;
+      const second = await call('POST', '/api/users', subToken, { email: 'm2@company.internal', name: 'M2', password: 'password123' });
+      expect(second.statusCode).toBe(403);
+      // A sub admin cannot raise their own or anyone's limit
+      await call('PATCH', `/api/users/${memberId}`, subToken, { teamLimit: 99 });
+      const users = JSON.parse((await call('GET', '/api/users', adminToken)).payload);
+      expect(users.find((u: any) => u.id === memberId).teamLimit).toBeUndefined();
+    });
+
+    it('rejecting a request closes it without creating anything', async () => {
+      await call('POST', '/api/access-requests', undefined, { email: 'nope@company.internal', password: 'password123', workspaceName: 'Nope', teamCount: 2 });
+      const list = JSON.parse((await call('GET', '/api/access-requests', adminToken)).payload);
+      const req = list.find((r: any) => r.email === 'nope@company.internal');
+      expect((await call('POST', `/api/access-requests/${req.id}/reject`, adminToken)).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'nope@company.internal', password: 'password123' } })).statusCode).toBe(401);
+    });
+
+    it('cleans up', async () => {
+      await call('DELETE', `/api/users/${memberId}`, adminToken);
+      await call('DELETE', `/api/users/${subId}`, adminToken);
+      await call('DELETE', `/api/workspaces/${wsId}`, adminToken);
     });
   });
 });

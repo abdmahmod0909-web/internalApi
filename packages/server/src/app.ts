@@ -7,8 +7,8 @@ import fastifyStatic from '@fastify/static';
 import fastifyJwt from '@fastify/jwt';
 import path from 'node:path';
 import fs from 'node:fs';
-import { interpolateDeep, resolveUserPermissions } from '@internalapi/shared';
-import type { ApiRequestData, UserPermissions } from '@internalapi/shared';
+import { interpolateDeep, PERMISSION_CATALOG, ITEM_PERMISSION_KEYS } from '@internalapi/shared';
+import type { ApiRequestData, UserPermissions, UserRole } from '@internalapi/shared';
 import { db, verifyPassword } from './storage/db.js';
 import {
   testDatabaseConnection,
@@ -83,7 +83,9 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     try {
       await request.jwtVerify();
       const user = request.user;
-      if (user?.role !== 'admin') {
+      // Trust the stored role over the one baked into the token at sign-in
+      const role = (user?.id ? db.getUserById(user.id)?.role : undefined) || user?.role;
+      if (role !== 'admin') {
         reply.status(403).send({ error: 'Forbidden: Admin access required' });
       }
     } catch (err) {
@@ -91,12 +93,50 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     }
   });
 
+  // Admins and sub admins. Sub admins are further limited per route to their
+  // own workspaces and to the users they added.
+  app.decorate('requireUserManager', async (request: any, reply: any) => {
+    try {
+      await request.jwtVerify();
+    } catch (err) {
+      reply.status(401).send({ error: 'Unauthorized: Invalid or missing token' });
+      return;
+    }
+    const actor = request.user?.id ? db.getUserById(request.user.id) : undefined;
+    if (!actor || !actor.isActive || (actor.role !== 'admin' && actor.role !== 'sub_admin')) {
+      reply.status(403).send({ error: 'Forbidden: Admin or Sub Admin access required' });
+      return;
+    }
+    request.actor = actor;
+  });
+
+  /** Workspaces a sub admin is linked to: the boundary of everything they manage. */
+  const actorWorkspaceIds = (actor: { workspaceIds?: string[] }): string[] =>
+    Array.isArray(actor.workspaceIds) ? actor.workspaceIds : ['ws-default-company'];
+
+  /** A sub admin manages only non-admin accounts they created themselves. */
+  const subAdminOwnsUser = (actor: { id: string }, target?: { role: string; createdBy?: string }): boolean =>
+    Boolean(target && target.createdBy === actor.id && target.role !== 'admin' && target.role !== 'sub_admin');
+
+  /** Sub admins cannot hand out more than they hold, and never management rights. */
+  const clampPermissionsForSubAdmin = (
+    actorPerms: UserPermissions,
+    requested?: Partial<UserPermissions>
+  ): Partial<UserPermissions> | undefined => {
+    if (!requested) return undefined;
+    const out: Partial<UserPermissions> = {};
+    for (const key of ITEM_PERMISSION_KEYS) {
+      if (requested[key] !== undefined) out[key] = Boolean(requested[key]) && actorPerms[key];
+    }
+    return out;
+  };
+
   const checkUserPermission = (req: any, permission: keyof UserPermissions): boolean => {
     const user = (req as any).user;
     if (!user) return true; // Standalone or unauthenticated mode
     if (user.role === 'admin') return true;
     const dbUser = user.id ? db.getUserById(user.id) : null;
-    const perms = resolveUserPermissions(dbUser || user);
+    const perms = db.resolvePermissions(dbUser || user);
     return Boolean(perms[permission]);
   };
 
@@ -199,7 +239,7 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
       throw app.httpErrors.forbidden('Account is deactivated. Please contact your administrator.');
     }
 
-    const userPerms = resolveUserPermissions(user);
+    const userPerms = db.resolvePermissions(user);
     const token = app.jwt.sign({
       id: user.id,
       email: user.email,
@@ -221,6 +261,7 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
         createdAt: user.createdAt,
         workspaceIds: userWorkspaces,
         permissions: userPerms,
+        teamLimit: user.teamLimit,
       },
     };
   });
@@ -233,7 +274,7 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
       throw app.httpErrors.notFound('User not found');
     }
     const userWorkspaces = user.workspaceIds ?? (user.role === 'admin' ? db.getWorkspaces().map((w) => w.id) : ['ws-default-company']);
-    const userPerms = resolveUserPermissions(user);
+    const userPerms = db.resolvePermissions(user);
     return {
       id: user.id,
       email: user.email,
@@ -243,6 +284,7 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
       createdAt: user.createdAt,
       workspaceIds: userWorkspaces,
       permissions: userPerms,
+      teamLimit: user.teamLimit,
     };
   });
 
@@ -271,18 +313,32 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     };
   });
 
-  // Team Management: List Users (Admin only)
-  app.get('/api/users', { onRequest: [(app as any).requireAdmin] }, async () => {
-    return db.getUsers();
+  // Roles & permission catalog (role table with each role's default permissions)
+  app.get('/api/roles', { onRequest: [(app as any).authenticate] }, async () => {
+    return { roles: db.getRoles(), permissions: PERMISSION_CATALOG };
   });
 
-  // Team Management: Create User (Admin only)
-  app.post('/api/users', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+  // Team Management: List Users.
+  // Admins see everyone. Sub admins see only themselves and the users they added.
+  app.get('/api/users', { onRequest: [(app as any).requireUserManager] }, async (req) => {
+    const actor = (req as any).actor;
+    const all = db.getUsers();
+    if (actor.role === 'admin') return all;
+    const perms = db.resolvePermissions(actor);
+    if (!perms.canAddUsers && !perms.canDeleteUsers) {
+      throw app.httpErrors.forbidden('You do not have permission to manage users');
+    }
+    return all.filter((u) => u.id === actor.id || subAdminOwnsUser(actor, u));
+  });
+
+  // Team Management: Create User
+  app.post('/api/users', { onRequest: [(app as any).requireUserManager] }, async (req) => {
+    const actor = (req as any).actor;
     const body = req.body as {
       email?: string;
       name?: string;
       password?: string;
-      role?: 'admin' | 'editor' | 'viewer';
+      role?: UserRole;
       workspaceIds?: string[];
       permissions?: Partial<UserPermissions>;
     };
@@ -293,14 +349,41 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
       throw app.httpErrors.badRequest('Password must be at least 6 characters long');
     }
 
+    let role: UserRole = body.role || 'editor';
+    let workspaceIds = body.workspaceIds;
+    let permissions = body.permissions;
+
+    if (actor.role !== 'admin') {
+      const actorPerms = db.resolvePermissions(actor);
+      if (!actorPerms.canAddUsers) {
+        throw app.httpErrors.forbidden('You do not have permission to add users');
+      }
+      if (role !== 'editor' && role !== 'viewer') {
+        throw app.httpErrors.forbidden('Sub admins can only create Editor or Viewer accounts');
+      }
+      const allowed = actorWorkspaceIds(actor);
+      workspaceIds = (Array.isArray(body.workspaceIds) ? body.workspaceIds : allowed).filter((id) => allowed.includes(id));
+      if (workspaceIds.length === 0) {
+        throw app.httpErrors.badRequest('Select at least one of your workspaces for this user');
+      }
+      if (actor.teamLimit != null && db.countUsersCreatedBy(actor.id) >= actor.teamLimit) {
+        throw app.httpErrors.forbidden(
+          `Team limit reached: your account can add up to ${actor.teamLimit} user${actor.teamLimit === 1 ? '' : 's'}. Ask an administrator to raise it.`
+        );
+      }
+      // Without explicit permissions the role's defaults apply, still capped
+      permissions = clampPermissionsForSubAdmin(actorPerms, body.permissions || db.resolvePermissions({ role }));
+    }
+
     try {
       const created = db.createUser({
         email: body.email,
         name: body.name,
         password: body.password,
-        role: body.role || 'editor',
-        workspaceIds: body.workspaceIds,
-        permissions: body.permissions,
+        role,
+        workspaceIds,
+        permissions,
+        createdBy: actor.id,
       });
       return created;
     } catch (err: any) {
@@ -308,36 +391,81 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     }
   });
 
-  // Team Management: Update User Role, Name & Workspaces (Admin only)
-  app.patch('/api/users/:id', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+  // Team Management: Update User Role, Name & Workspaces
+  app.patch('/api/users/:id', { onRequest: [(app as any).requireUserManager] }, async (req) => {
     const { id } = req.params as { id: string };
-    const requester = (req as any).user;
+    const actor = (req as any).actor;
     const body = req.body as {
       name?: string;
-      role?: 'admin' | 'editor' | 'viewer';
+      role?: UserRole;
       workspaceIds?: string[];
       isActive?: boolean;
       permissions?: Partial<UserPermissions>;
+      teamLimit?: number | null;
     };
-
-    // If an admin is editing themselves, prevent revoking their own admin role
-    if (requester?.id === id && body.role && body.role !== 'admin') {
-      throw app.httpErrors.badRequest('You cannot change your own admin role');
+    const updates = { ...body };
+    if (body.teamLimit !== undefined && body.teamLimit !== null) {
+      const limit = Number(body.teamLimit);
+      if (!Number.isInteger(limit) || limit < 0) {
+        throw app.httpErrors.badRequest('Team limit must be a whole number');
+      }
+      updates.teamLimit = limit;
     }
 
-    const updated = db.updateUser(id, body);
+    if (actor.role === 'admin') {
+      // If an admin is editing themselves, prevent revoking their own admin role
+      if (actor.id === id && body.role && body.role !== 'admin') {
+        throw app.httpErrors.badRequest('You cannot change your own admin role');
+      }
+    } else {
+      const actorPerms = db.resolvePermissions(actor);
+      if (!actorPerms.canAddUsers) {
+        throw app.httpErrors.forbidden('You do not have permission to edit users');
+      }
+      // Team limits are set by admins only
+      delete updates.teamLimit;
+      const target = db.getUserById(id);
+      if (!subAdminOwnsUser(actor, target)) {
+        // Same answer whether the user exists or not: other accounts stay invisible
+        throw app.httpErrors.notFound('User not found');
+      }
+      if (body.role !== undefined && body.role !== 'editor' && body.role !== 'viewer') {
+        throw app.httpErrors.forbidden('Sub admins can only assign the Editor or Viewer role');
+      }
+      if (Array.isArray(body.workspaceIds)) {
+        const allowed = actorWorkspaceIds(actor);
+        // Links to workspaces outside the sub admin's reach are left untouched
+        const outside = (target!.workspaceIds || []).filter((wsId) => !allowed.includes(wsId));
+        const inside = body.workspaceIds.filter((wsId) => allowed.includes(wsId));
+        updates.workspaceIds = [...outside, ...inside];
+      }
+      updates.permissions = clampPermissionsForSubAdmin(
+        actorPerms,
+        body.permissions || (body.role ? db.resolvePermissions({ role: body.role }) : undefined)
+      );
+    }
+
+    const updated = db.updateUser(id, updates);
     if (!updated) {
       throw app.httpErrors.notFound('User not found');
     }
     return updated;
   });
 
-  // Team Management: Delete User (Admin only)
-  app.delete('/api/users/:id', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+  // Team Management: Delete User
+  app.delete('/api/users/:id', { onRequest: [(app as any).requireUserManager] }, async (req) => {
     const { id } = req.params as { id: string };
-    const requester = (req as any).user;
-    if (requester?.id === id) {
+    const actor = (req as any).actor;
+    if (actor.id === id) {
       throw app.httpErrors.badRequest('You cannot delete your own account');
+    }
+    if (actor.role !== 'admin') {
+      if (!db.resolvePermissions(actor).canDeleteUsers) {
+        throw app.httpErrors.forbidden('You do not have permission to delete users');
+      }
+      if (!subAdminOwnsUser(actor, db.getUserById(id))) {
+        throw app.httpErrors.notFound('User not found');
+      }
     }
 
     const success = db.deleteUser(id);
@@ -347,12 +475,21 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     return { success: true };
   });
 
-  // Team Management: Admin Reset User Password (Admin only)
-  app.post('/api/users/:id/reset-password', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+  // Team Management: Reset User Password
+  app.post('/api/users/:id/reset-password', { onRequest: [(app as any).requireUserManager] }, async (req) => {
     const { id } = req.params as { id: string };
+    const actor = (req as any).actor;
     const body = req.body as { newPassword?: string };
     if (!body?.newPassword || body.newPassword.length < 6) {
       throw app.httpErrors.badRequest('New password must be at least 6 characters long');
+    }
+    if (actor.role !== 'admin') {
+      if (!db.resolvePermissions(actor).canAddUsers) {
+        throw app.httpErrors.forbidden('You do not have permission to reset passwords');
+      }
+      if (!subAdminOwnsUser(actor, db.getUserById(id))) {
+        throw app.httpErrors.notFound('User not found');
+      }
     }
 
     const success = db.resetUserPassword(id, body.newPassword);
@@ -362,26 +499,161 @@ export function buildApp(opts?: { logger?: boolean }): FastifyInstance {
     return { success: true, message: 'Password reset successfully' };
   });
 
+  // ---------------------------------------------------------------------
+  // Sub admin account requests
+  // Anyone can ask for a sub admin account from the sign-in screen. Nothing
+  // is created until an admin approves: approval creates the requested
+  // workspace and the sub admin account, linked to it, with a team limit.
+  // ---------------------------------------------------------------------
+  const MAX_PENDING_ACCESS_REQUESTS = 200;
+
+  app.post('/api/access-requests', async (req) => {
+    const body = req.body as { email?: string; password?: string; workspaceName?: string; teamCount?: number | string };
+    const email = String(body?.email || '').trim().toLowerCase();
+    const workspaceName = String(body?.workspaceName || '').trim();
+    const teamCount = Number(body?.teamCount);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) {
+      throw app.httpErrors.badRequest('A valid email address is required');
+    }
+    if (!body?.password || body.password.length < 6 || body.password.length > 200) {
+      throw app.httpErrors.badRequest('Password must be at least 6 characters long');
+    }
+    if (!workspaceName || workspaceName.length > 80) {
+      throw app.httpErrors.badRequest('Workspace name is required (up to 80 characters)');
+    }
+    if (!Number.isInteger(teamCount) || teamCount < 1 || teamCount > 500) {
+      throw app.httpErrors.badRequest('Team count must be a whole number between 1 and 500');
+    }
+
+    const pending = db.getAccessRequests().filter((r) => r.status === 'pending');
+    if (db.getUserByEmail(email) || pending.some((r) => r.email === email)) {
+      throw app.httpErrors.conflict('An account or a pending request already exists for this email');
+    }
+    if (pending.length >= MAX_PENDING_ACCESS_REQUESTS) {
+      throw app.httpErrors.tooManyRequests('Too many requests are waiting for review. Please try again later.');
+    }
+
+    db.createAccessRequest({ email, password: body.password, workspaceName, teamCount });
+    return { success: true, message: 'Request sent. An administrator will review it.' };
+  });
+
+  app.get('/api/access-requests', { onRequest: [(app as any).requireAdmin] }, async () => {
+    return db.getAccessRequests();
+  });
+
+  app.post('/api/access-requests/:id/approve', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const admin = (req as any).user;
+    const body = (req.body || {}) as {
+      name?: string;
+      workspaceName?: string;
+      teamLimit?: number | string;
+      permissions?: Partial<UserPermissions>;
+    };
+    const request = db.getAccessRequest(id);
+    if (!request) {
+      throw app.httpErrors.notFound('Request not found');
+    }
+    if (request.status !== 'pending') {
+      throw app.httpErrors.badRequest(`This request was already ${request.status}`);
+    }
+    if (db.getUserByEmail(request.email)) {
+      throw app.httpErrors.conflict(`User with email "${request.email}" already exists`);
+    }
+
+    const workspaceName = String(body.workspaceName || request.workspaceName).trim();
+    const teamLimit = body.teamLimit !== undefined && body.teamLimit !== '' ? Number(body.teamLimit) : request.teamCount;
+    if (!workspaceName) {
+      throw app.httpErrors.badRequest('Workspace name is required');
+    }
+    if (!Number.isInteger(teamLimit) || teamLimit < 0) {
+      throw app.httpErrors.badRequest('Team limit must be a whole number');
+    }
+    const name = String(body.name || '').trim() || request.email.split('@')[0];
+
+    // The workspace belongs to the organisation (no owner), so the sub admin
+    // works in it but cannot delete it.
+    const workspace = db.createWorkspace(workspaceName, `Team workspace for ${request.email}`);
+    const user = db.createUser({
+      email: request.email,
+      name,
+      password: '',
+      passwordHash: request.passwordHash,
+      salt: request.salt,
+      role: 'sub_admin',
+      workspaceIds: [workspace.id],
+      permissions: body.permissions,
+      createdBy: admin?.id,
+      teamLimit,
+    });
+    db.reviewAccessRequest(id, 'approved', admin?.id);
+    return { success: true, user, workspace };
+  });
+
+  app.post('/api/access-requests/:id/reject', { onRequest: [(app as any).requireAdmin] }, async (req) => {
+    const { id } = req.params as { id: string };
+    const request = db.getAccessRequest(id);
+    if (!request) {
+      throw app.httpErrors.notFound('Request not found');
+    }
+    if (request.status !== 'pending') {
+      throw app.httpErrors.badRequest(`This request was already ${request.status}`);
+    }
+    db.reviewAccessRequest(id, 'rejected', (req as any).user?.id);
+    return { success: true };
+  });
+
   // Workspaces (Protected: login required)
   app.get('/api/workspaces', { onRequest: [(app as any).authenticate] }, async (req) => {
     const user = (req as any).user;
     return db.getWorkspaces(user?.id, user?.role);
   });
 
+  // Only admins and sub admins create workspaces. A sub admin's workspace hangs
+  // under one of their own workspaces and is shared only with them and their team.
   app.post('/api/workspaces', { onRequest: [(app as any).authenticate] }, async (req) => {
-    const body = req.body as { name: string; description?: string };
+    const body = req.body as { name: string; description?: string; parentId?: string };
     if (!body?.name) {
       throw app.httpErrors.badRequest('Workspace name is required');
     }
-    const user = (req as any).user;
-    return db.createWorkspace(body.name, body.description, user?.id);
+    const tokenUser = (req as any).user;
+    const actor = tokenUser?.id ? db.getUserById(tokenUser.id) : undefined;
+    if (!actor) {
+      throw app.httpErrors.unauthorized('Unauthorized: Invalid or missing token');
+    }
+    if (!db.resolvePermissions(actor).canCreateWorkspaces) {
+      throw app.httpErrors.forbidden('You do not have permission to create workspaces');
+    }
+
+    let parentId = body.parentId && db.getWorkspace(body.parentId) ? body.parentId : undefined;
+    if (actor.role !== 'admin') {
+      const allowed = actorWorkspaceIds(actor).filter((id) => db.getWorkspace(id));
+      if (parentId && !allowed.includes(parentId)) {
+        throw app.httpErrors.forbidden('You can only create a workspace under one of your own workspaces');
+      }
+      parentId = parentId || allowed[0];
+    }
+    return db.createWorkspace(body.name, body.description, actor.id, parentId);
   });
 
+  // Admins delete any workspace; sub admins only the ones they created.
   app.delete('/api/workspaces/:id', { onRequest: [(app as any).authenticate] }, async (req) => {
     const { id } = req.params as { id: string };
-    const user = (req as any).user;
-    if (user?.role !== 'admin' && !db.userHasWorkspaceAccess(user?.id, user?.role, id)) {
-      throw app.httpErrors.forbidden('You do not have access to this workspace');
+    const tokenUser = (req as any).user;
+    const actor = tokenUser?.id ? db.getUserById(tokenUser.id) : undefined;
+    const ws = db.getWorkspace(id);
+    if (!actor || !ws) {
+      return { success: false };
+    }
+    if (ws.isDefault) {
+      throw app.httpErrors.badRequest('The default workspace cannot be deleted');
+    }
+    if (actor.role !== 'admin') {
+      const ownsIt = actor.role === 'sub_admin' && ws.ownerId === actor.id;
+      if (!ownsIt || !db.resolvePermissions(actor).canCreateWorkspaces) {
+        throw app.httpErrors.forbidden('You can only delete workspaces you created');
+      }
     }
     const success = db.deleteWorkspace(id);
     return { success };

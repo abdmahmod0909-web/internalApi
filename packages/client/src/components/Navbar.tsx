@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useAppStore, isCloudLinked } from '../store/useAppStore.js';
+import { useAppStore, isCloudLinked, canDeleteWorkspace } from '../store/useAppStore.js';
+import { canManageUsers } from '@internalapi/shared';
 import {
   Layers,
   Settings,
@@ -169,13 +170,18 @@ export const Navbar: React.FC = () => {
                           )}
                           <div className="truncate">
                             <div className="truncate text-xs">{ws.name}</div>
+                            {ws.parentId && workspaces.some((w) => w.id === ws.parentId) && (
+                              <div className="text-[10px] text-gray-500 truncate max-w-[170px]">
+                                ↳ under {workspaces.find((w) => w.id === ws.parentId)?.name}
+                              </div>
+                            )}
                             {ws.description && (
                               <div className="text-[10px] text-gray-500 truncate max-w-[170px]">{ws.description}</div>
                             )}
                           </div>
                         </div>
 
-                        {!ws.isDefault && getUserPermissions().canDelete && (
+                        {canDeleteWorkspace(currentUser, ws) && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -195,7 +201,8 @@ export const Navbar: React.FC = () => {
                 )}
               </div>
 
-              {/* Create Workspace Action */}
+              {/* Create Workspace Action (admins and sub admins) */}
+              {getUserPermissions().canCreateWorkspaces && (
               <div className="border-t border-gray-800/80 pt-1 px-1">
                 <button
                   onClick={() => {
@@ -208,6 +215,7 @@ export const Navbar: React.FC = () => {
                   <span className="font-medium text-xs">Add Workspace</span>
                 </button>
               </div>
+              )}
             </div>
           )}
         </div>
@@ -380,10 +388,12 @@ export const Navbar: React.FC = () => {
                 className={`text-[9px] px-1.5 py-0.2 rounded-full uppercase font-mono font-semibold ${
                   currentUser.role === 'admin'
                     ? 'bg-purple-500/20 text-purple-300'
+                    : currentUser.role === 'sub_admin'
+                    ? 'bg-amber-500/20 text-amber-300'
                     : 'bg-blue-500/20 text-blue-300'
-                }`}
+                } whitespace-nowrap`}
               >
-                {currentUser.role}
+                {currentUser.role.replace('_', ' ')}
               </span>
               <ChevronDown className="w-3 h-3 text-gray-500" />
             </button>
@@ -396,7 +406,7 @@ export const Navbar: React.FC = () => {
                   <div className="mt-1 flex items-center space-x-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-400" />
                     <span className="text-[10px] text-emerald-400 font-medium capitalize">
-                      {currentUser.role} Account
+                      {currentUser.role.replace('_', ' ')} Account
                     </span>
                   </div>
                 </div>
@@ -413,8 +423,8 @@ export const Navbar: React.FC = () => {
                   <span>Profile Settings</span>
                 </button>
 
-                {/* User Management (Admin only) */}
-                {currentUser.role === 'admin' && (
+                {/* User Management (admins, and sub admins for their own team) */}
+                {canManageUsers(currentUser) && (
                   <button
                     onClick={() => {
                       setIsUserMenuOpen(false);
@@ -423,7 +433,7 @@ export const Navbar: React.FC = () => {
                     className="w-full flex items-center space-x-2 px-3 py-2 text-left hover:bg-gray-800 text-purple-400 hover:text-purple-300 transition-colors"
                   >
                     <Users className="w-3.5 h-3.5" />
-                    <span>User Management (Admin)</span>
+                    <span>{currentUser.role === 'admin' ? 'User Management (Admin)' : 'My Team Users'}</span>
                   </button>
                 )}
 

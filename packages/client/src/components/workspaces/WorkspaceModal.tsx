@@ -3,8 +3,19 @@ import { useAppStore } from '../../store/useAppStore.js';
 import { Briefcase, X, Plus } from 'lucide-react';
 
 export const WorkspaceModal: React.FC = () => {
-  const { isWorkspaceModalOpen, setWorkspaceModalOpen, createWorkspace } = useAppStore();
+  const { isWorkspaceModalOpen, setWorkspaceModalOpen, createWorkspace, currentUser, workspaces, activeWorkspaceId } =
+    useAppStore();
   const [name, setName] = useState('');
+  const [parentChoice, setParentChoice] = useState('');
+  // A sub admin's workspace always hangs under one of their own workspaces
+  const needsParent = Boolean(currentUser && currentUser.role !== 'admin' && workspaces.length > 0);
+  const parentId = needsParent
+    ? workspaces.some((w) => w.id === parentChoice)
+      ? parentChoice
+      : workspaces.some((w) => w.id === activeWorkspaceId)
+      ? activeWorkspaceId
+      : workspaces[0].id
+    : undefined;
   const [description, setDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -16,7 +27,7 @@ export const WorkspaceModal: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      await createWorkspace(name.trim(), description.trim() || undefined);
+      await createWorkspace(name.trim(), description.trim() || undefined, parentId);
       setName('');
       setDescription('');
     } finally {
@@ -88,6 +99,26 @@ export const WorkspaceModal: React.FC = () => {
               className="w-full bg-gray-950 border border-gray-800 rounded-md px-3 py-2 text-xs text-gray-100 placeholder-gray-500 focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-all resize-none"
             />
           </div>
+
+          {needsParent && (
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1.5">Parent Workspace</label>
+              <select
+                value={parentId}
+                onChange={(e) => setParentChoice(e.target.value)}
+                className="w-full bg-gray-950 border border-gray-800 rounded-md px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-orange-500 cursor-pointer"
+              >
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-gray-500 mt-1">
+                Only you and the users you added to the parent workspace will see the new workspace.
+              </p>
+            </div>
+          )}
 
           {/* Footer buttons */}
           <div className="flex items-center justify-end space-x-2 pt-2 border-t border-gray-800/80">

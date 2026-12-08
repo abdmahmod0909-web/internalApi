@@ -11,8 +11,12 @@ import type {
   EnvironmentVariable,
   Flow,
   UserPermissions,
+  UserRole,
+  AccessRequest,
+  RoleDefinition,
+  PermissionKey,
 } from '@internalapi/shared';
-import { resolveUserPermissions } from '@internalapi/shared';
+import { resolveUserPermissions, DEFAULT_ROLES, PERMISSION_CATALOG } from '@internalapi/shared';
 import { encryptSecret, decryptSecret } from '../crypto/encryption.js';
 
 // Ensure environment variables are loaded across all candidate paths
@@ -28,15 +32,21 @@ export interface StoredUser {
   name: string;
   passwordHash: string;
   salt: string;
-  role: 'admin' | 'editor' | 'viewer';
+  role: UserRole;
   isActive: boolean;
   createdAt: string;
   workspaceIds?: string[];
-  permissions?: {
-    canAdd?: boolean;
-    canEdit?: boolean;
-    canDelete?: boolean;
-  };
+  permissions?: Partial<UserPermissions>;
+  /** Id of the admin / sub admin who created this account */
+  createdBy?: string;
+  /** Sub admins: the most users they may add. Empty means no limit. */
+  teamLimit?: number;
+}
+
+/** A sub admin account request, kept with the password the requester chose (hashed). */
+export interface StoredAccessRequest extends AccessRequest {
+  passwordHash: string;
+  salt: string;
 }
 
 export function hashPassword(password: string, salt = crypto.randomBytes(16).toString('hex')): { hash: string; salt: string } {
@@ -80,6 +90,9 @@ export function verifyPassword(password: string, hash: string, salt: string): bo
 
 export interface StorageData {
   users?: StoredUser[];
+  /** Role table: each role with the permission keys it grants by default */
+  roles?: RoleDefinition[];
+  accessRequests?: StoredAccessRequest[];
   workspaces: Workspace[];
   collections: Collection[];
   environments: Environment[];
@@ -434,7 +447,83 @@ class LocalFileStorage {
             { sql: `CREATE INDEX IF NOT EXISTS idx_environments_ws ON environments(workspace_id);` },
             { sql: `CREATE INDEX IF NOT EXISTS idx_history_ws ON history(workspace_id);` },
             { sql: `CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);` },
+            {
+              sql: `CREATE TABLE IF NOT EXISTS permissions (
+                key TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                description TEXT,
+                category TEXT NOT NULL DEFAULT 'items'
+              );`,
+            },
+            {
+              sql: `CREATE TABLE IF NOT EXISTS roles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT,
+                is_system INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+              );`,
+            },
+            {
+              sql: `CREATE TABLE IF NOT EXISTS access_requests (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                workspace_name TEXT NOT NULL,
+                team_count INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT,
+                reviewed_by TEXT
+              );`,
+            },
+            {
+              sql: `CREATE TABLE IF NOT EXISTS role_permissions (
+                role_id TEXT NOT NULL,
+                permission_key TEXT NOT NULL,
+                PRIMARY KEY (role_id, permission_key)
+              );`,
+            },
           ]);
+
+          // Columns added after the first release of each table
+          for (const ddl of [
+            `ALTER TABLE users ADD COLUMN created_by TEXT;`,
+            `ALTER TABLE users ADD COLUMN team_limit INTEGER;`,
+            `ALTER TABLE workspaces ADD COLUMN parent_id TEXT;`,
+            `ALTER TABLE workspaces ADD COLUMN owner_id TEXT;`,
+          ]) {
+            try {
+              await this.executeTurso([{ sql: ddl }]);
+            } catch (_) {}
+          }
+
+          // Seed the permission catalog and built-in roles. A role's permission
+          // rows are only seeded with the role itself, so later edits made in
+          // the database are kept.
+          const existingRoleRows = parseTursoResult(
+            (await this.executeTurso([{ sql: `SELECT id FROM roles;` }]))[0]
+          );
+          const existingRoleIds = new Set(existingRoleRows.map((r: any) => r.id));
+          const seedStmts: Array<{ sql: string; args?: any[] }> = PERMISSION_CATALOG.map((p) => ({
+            sql: `INSERT OR IGNORE INTO permissions (key, label, description, category) VALUES (?, ?, ?, ?);`,
+            args: [p.key, p.label, p.description, p.category],
+          }));
+          for (const role of DEFAULT_ROLES) {
+            if (existingRoleIds.has(role.id)) continue;
+            seedStmts.push({
+              sql: `INSERT OR IGNORE INTO roles (id, name, description, is_system, created_at) VALUES (?, ?, ?, ?, datetime('now'));`,
+              args: [role.id, role.name, role.description, role.isSystem ? 1 : 0],
+            });
+            for (const key of role.permissions) {
+              seedStmts.push({
+                sql: `INSERT OR IGNORE INTO role_permissions (role_id, permission_key) VALUES (?, ?);`,
+                args: [role.id, key],
+              });
+            }
+          }
+          await this.executeTurso(seedStmts);
 
           // Attempt adding workspace_ids and permissions columns if users table was created previously without them
           try {
@@ -452,6 +541,9 @@ class LocalFileStorage {
             { sql: `SELECT id, workspace_id, name, description, sort_order, data, updated_at FROM collections;` },
             { sql: `SELECT * FROM flows;` },
             { sql: `SELECT * FROM history ORDER BY created_at DESC LIMIT 100;` },
+            { sql: `SELECT * FROM roles;` },
+            { sql: `SELECT * FROM role_permissions;` },
+            { sql: `SELECT * FROM access_requests;` },
           ]);
 
           const workspacesRows = parseTursoResult(results[0]);
@@ -460,6 +552,37 @@ class LocalFileStorage {
           const collectionsRows = parseTursoResult(results[3]);
           const flowsRows = parseTursoResult(results[4]);
           const historyRows = parseTursoResult(results[5]);
+          const rolesRows = parseTursoResult(results[6]);
+          const rolePermissionRows = parseTursoResult(results[7]);
+          const accessRequestRows = parseTursoResult(results[8]);
+
+          if (accessRequestRows.length > 0) {
+            this.data.accessRequests = accessRequestRows.map((r: any) => ({
+              id: r.id,
+              email: r.email,
+              passwordHash: r.password_hash,
+              salt: r.salt,
+              workspaceName: r.workspace_name,
+              teamCount: Number(r.team_count) || 1,
+              status: r.status || 'pending',
+              createdAt: r.created_at,
+              reviewedAt: r.reviewed_at || undefined,
+              reviewedBy: r.reviewed_by || undefined,
+            }));
+          }
+
+          if (rolesRows.length > 0) {
+            const validKeys = new Set<string>(PERMISSION_CATALOG.map((p) => p.key));
+            this.data.roles = rolesRows.map((r: any) => ({
+              id: r.id,
+              name: r.name,
+              description: r.description || '',
+              isSystem: Boolean(Number(r.is_system)),
+              permissions: rolePermissionRows
+                .filter((rp: any) => rp.role_id === r.id && validKeys.has(rp.permission_key))
+                .map((rp: any) => rp.permission_key as PermissionKey),
+            }));
+          }
 
           if (workspacesRows.length > 0) {
             this.data.workspaces = workspacesRows.map((r: any) => ({
@@ -467,6 +590,8 @@ class LocalFileStorage {
               name: r.name,
               description: r.description || undefined,
               isDefault: Boolean(Number(r.is_default)),
+              parentId: r.parent_id || undefined,
+              ownerId: r.owner_id || undefined,
             }));
           }
 
@@ -479,7 +604,7 @@ class LocalFileStorage {
                   if (Array.isArray(parsed)) wsIds = parsed;
                 } catch (_) {}
               }
-              let perms: UserPermissions | undefined = undefined;
+              let perms: Partial<UserPermissions> | undefined = undefined;
               if (r.permissions) {
                 try {
                   const parsed = JSON.parse(r.permissions);
@@ -497,6 +622,8 @@ class LocalFileStorage {
                 createdAt: r.created_at,
                 workspaceIds: wsIds,
                 permissions: perms,
+                createdBy: r.created_by || undefined,
+                teamLimit: r.team_limit != null && r.team_limit !== '' ? Number(r.team_limit) : undefined,
               };
             });
           }
@@ -610,28 +737,45 @@ class LocalFileStorage {
     return allowed.includes(workspaceId);
   }
 
-  createWorkspace(name: string, description?: string, creatorUserId?: string): Workspace {
+  /**
+   * Creates a workspace. When a non-admin (a sub admin) creates it, the
+   * workspace is owned by them, hangs under `parentId` (one of their own
+   * workspaces) and is shared only with them and the members of their team
+   * (users they added) who already have access to the parent workspace.
+   */
+  createWorkspace(name: string, description?: string, creatorUserId?: string, parentId?: string): Workspace {
+    const creator = creatorUserId ? this.data.users?.find((u) => u.id === creatorUserId) : undefined;
+    const isTeamWorkspace = Boolean(creator && creator.role !== 'admin');
+    const parent = parentId ? this.data.workspaces.find((w) => w.id === parentId) : undefined;
+
     const ws: Workspace = {
       id: `ws-${crypto.randomUUID()}`,
       name,
       description,
       isDefault: false,
+      parentId: parent?.id,
+      ownerId: isTeamWorkspace ? creator!.id : undefined,
     };
     this.data.workspaces.push(ws);
 
-    // If non-admin created this workspace, link them to it automatically
-    if (creatorUserId) {
-      const user = this.data.users?.find((u) => u.id === creatorUserId);
-      if (user && user.role !== 'admin') {
-        if (!Array.isArray(user.workspaceIds)) {
-          user.workspaceIds = [DEFAULT_WORKSPACE_ID];
+    if (isTeamWorkspace && creator) {
+      const members = [creator];
+      if (parent) {
+        for (const u of this.data.users || []) {
+          if (u.id === creator.id || u.createdBy !== creator.id) continue;
+          if ((u.workspaceIds ?? [DEFAULT_WORKSPACE_ID]).includes(parent.id)) members.push(u);
         }
-        if (!user.workspaceIds.includes(ws.id)) {
-          user.workspaceIds.push(ws.id);
+      }
+      for (const member of members) {
+        if (!Array.isArray(member.workspaceIds)) {
+          member.workspaceIds = [DEFAULT_WORKSPACE_ID];
+        }
+        if (!member.workspaceIds.includes(ws.id)) {
+          member.workspaceIds.push(ws.id);
           this.executeTursoBackground([
             {
               sql: `UPDATE users SET workspace_ids = ? WHERE id = ?;`,
-              args: [JSON.stringify(user.workspaceIds), user.id],
+              args: [JSON.stringify(member.workspaceIds), member.id],
             },
           ]);
         }
@@ -642,19 +786,43 @@ class LocalFileStorage {
 
     this.executeTursoBackground([
       {
-        sql: `INSERT INTO workspaces (id, name, description, is_default, created_at)
-              VALUES (?, ?, ?, 0, datetime('now'));`,
-        args: [ws.id, ws.name, ws.description || null],
+        sql: `INSERT INTO workspaces (id, name, description, is_default, created_at, parent_id, owner_id)
+              VALUES (?, ?, ?, 0, datetime('now'), ?, ?);`,
+        args: [ws.id, ws.name, ws.description || null, ws.parentId || null, ws.ownerId || null],
       },
     ]);
 
     return ws;
   }
 
+  getWorkspace(id: string): Workspace | undefined {
+    return this.data.workspaces.find((w) => w.id === id);
+  }
+
+  // Roles & permissions (role table with per-role default permissions)
+  getRoles(): RoleDefinition[] {
+    const stored = Array.isArray(this.data.roles) ? this.data.roles : [];
+    // Built-in roles are always available, even before the first cloud sync
+    const missing = DEFAULT_ROLES.filter((r) => !stored.some((s) => s.id === r.id));
+    return [...stored, ...missing];
+  }
+
+  resolvePermissions(user?: { role?: string; permissions?: Partial<UserPermissions> } | null): UserPermissions {
+    return resolveUserPermissions(user, this.getRoles());
+  }
+
   deleteWorkspace(id: string): boolean {
     const prevLen = this.data.workspaces.length;
-    this.data.workspaces = this.data.workspaces.filter((w) => w.id !== id && !w.isDefault);
+    // The default workspace can never be deleted
+    this.data.workspaces = this.data.workspaces.filter((w) => w.id !== id || w.isDefault);
     if (this.data.workspaces.length < prevLen) {
+      // Workspaces created under the deleted one become top-level
+      for (const child of this.data.workspaces) {
+        if (child.parentId === id) child.parentId = undefined;
+      }
+      this.executeTursoBackground([
+        { sql: `UPDATE workspaces SET parent_id = NULL WHERE parent_id = ?;`, args: [id] },
+      ]);
       // Remove deleted workspace from user linked workspaces
       if (Array.isArray(this.data.users)) {
         for (const u of this.data.users) {
@@ -1015,7 +1183,7 @@ class LocalFileStorage {
     return this.data.users.map(({ passwordHash, salt, ...user }) => ({
       ...user,
       workspaceIds: user.workspaceIds ?? (user.role === 'admin' ? this.data.workspaces.map((w) => w.id) : [DEFAULT_WORKSPACE_ID]),
-      permissions: resolveUserPermissions(user),
+      permissions: this.resolvePermissions(user),
     }));
   }
 
@@ -1037,7 +1205,7 @@ class LocalFileStorage {
       user.workspaceIds = user.role === 'admin' ? this.data.workspaces.map((w) => w.id) : [DEFAULT_WORKSPACE_ID];
     }
     if (user && user.permissions === undefined) {
-      user.permissions = resolveUserPermissions(user);
+      user.permissions = this.resolvePermissions(user);
     }
     return user;
   }
@@ -1049,7 +1217,7 @@ class LocalFileStorage {
       user.workspaceIds = user.role === 'admin' ? this.data.workspaces.map((w) => w.id) : [DEFAULT_WORKSPACE_ID];
     }
     if (user && user.permissions === undefined) {
-      user.permissions = resolveUserPermissions(user);
+      user.permissions = this.resolvePermissions(user);
     }
     return user;
   }
@@ -1058,13 +1226,14 @@ class LocalFileStorage {
     email: string;
     name: string;
     password: string;
-    role?: 'admin' | 'editor' | 'viewer';
+    role?: UserRole;
     workspaceIds?: string[];
-    permissions?: {
-      canAdd?: boolean;
-      canEdit?: boolean;
-      canDelete?: boolean;
-    };
+    permissions?: Partial<UserPermissions>;
+    createdBy?: string;
+    teamLimit?: number;
+    /** Already-hashed password (approved access request); replaces `password` */
+    passwordHash?: string;
+    salt?: string;
   }): Omit<StoredUser, 'passwordHash' | 'salt'> {
     if (!Array.isArray(this.data.users)) this.data.users = [];
     const normalizedEmail = params.email.trim().toLowerCase();
@@ -1072,12 +1241,15 @@ class LocalFileStorage {
       throw new Error(`User with email "${params.email}" already exists`);
     }
 
-    const { hash, salt } = hashPassword(params.password);
+    const { hash, salt } =
+      params.passwordHash && params.salt
+        ? { hash: params.passwordHash, salt: params.salt }
+        : hashPassword(params.password);
     const role = params.role || 'editor';
     const workspaceIds = Array.isArray(params.workspaceIds)
       ? params.workspaceIds
       : (role === 'admin' ? this.data.workspaces.map((w) => w.id) : [DEFAULT_WORKSPACE_ID]);
-    const permissions = resolveUserPermissions({ role, permissions: params.permissions });
+    const permissions = this.resolvePermissions({ role, permissions: params.permissions });
 
     const newUser: StoredUser = {
       id: `usr-${crypto.randomUUID()}`,
@@ -1090,6 +1262,8 @@ class LocalFileStorage {
       createdAt: new Date().toISOString(),
       workspaceIds,
       permissions,
+      createdBy: params.createdBy,
+      teamLimit: params.teamLimit,
     };
 
     this.data.users.push(newUser);
@@ -1097,8 +1271,8 @@ class LocalFileStorage {
 
     this.executeTursoBackground([
       {
-        sql: `INSERT INTO users (id, email, name, password_hash, salt, role, is_active, created_at, workspace_ids, permissions)
-              VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?);`,
+        sql: `INSERT INTO users (id, email, name, password_hash, salt, role, is_active, created_at, workspace_ids, permissions, created_by, team_limit)
+              VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?);`,
         args: [
           newUser.id,
           newUser.email,
@@ -1109,6 +1283,8 @@ class LocalFileStorage {
           newUser.createdAt,
           JSON.stringify(newUser.workspaceIds),
           JSON.stringify(newUser.permissions),
+          newUser.createdBy || null,
+          newUser.teamLimit ?? null,
         ],
       },
     ]);
@@ -1121,14 +1297,12 @@ class LocalFileStorage {
     id: string,
     updates: {
       name?: string;
-      role?: 'admin' | 'editor' | 'viewer';
+      role?: UserRole;
       workspaceIds?: string[];
       isActive?: boolean;
-      permissions?: {
-        canAdd?: boolean;
-        canEdit?: boolean;
-        canDelete?: boolean;
-      };
+      permissions?: Partial<UserPermissions>;
+      /** null clears the limit */
+      teamLimit?: number | null;
     }
   ): Omit<StoredUser, 'passwordHash' | 'salt'> | null {
     if (!Array.isArray(this.data.users)) this.data.users = [];
@@ -1147,23 +1321,28 @@ class LocalFileStorage {
     if (updates.isActive !== undefined) {
       user.isActive = Boolean(updates.isActive);
     }
+    if (updates.teamLimit !== undefined) {
+      user.teamLimit = updates.teamLimit === null ? undefined : updates.teamLimit;
+    }
     if (updates.permissions !== undefined) {
-      user.permissions = resolveUserPermissions({ role: user.role, permissions: updates.permissions });
-    } else if (updates.role !== undefined && !user.permissions) {
-      user.permissions = resolveUserPermissions({ role: user.role });
+      user.permissions = this.resolvePermissions({ role: user.role, permissions: updates.permissions });
+    } else if (updates.role !== undefined) {
+      // Role changed without explicit permissions: start from the new role's defaults
+      user.permissions = this.resolvePermissions({ role: user.role });
     }
 
     this.saveLocalData(this.data);
 
     this.executeTursoBackground([
       {
-        sql: `UPDATE users SET name = ?, role = ?, is_active = ?, workspace_ids = ?, permissions = ? WHERE id = ?;`,
+        sql: `UPDATE users SET name = ?, role = ?, is_active = ?, workspace_ids = ?, permissions = ?, team_limit = ? WHERE id = ?;`,
         args: [
           user.name,
           user.role,
           user.isActive ? 1 : 0,
           JSON.stringify(user.workspaceIds || []),
-          JSON.stringify(user.permissions || resolveUserPermissions(user)),
+          JSON.stringify(user.permissions || this.resolvePermissions(user)),
+          user.teamLimit ?? null,
           id,
         ],
       },
@@ -1185,6 +1364,67 @@ class LocalFileStorage {
       return true;
     }
     return false;
+  }
+
+  /** How many accounts this user has created (a sub admin's team size). */
+  countUsersCreatedBy(userId: string): number {
+    return (this.data.users || []).filter((u) => u.createdBy === userId).length;
+  }
+
+  // Sub admin account requests (submitted from the sign-in screen, reviewed by admins)
+  getAccessRequests(): AccessRequest[] {
+    return (this.data.accessRequests || [])
+      .map(({ passwordHash, salt, ...r }) => r)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getAccessRequest(id: string): StoredAccessRequest | undefined {
+    return (this.data.accessRequests || []).find((r) => r.id === id);
+  }
+
+  createAccessRequest(params: { email: string; password: string; workspaceName: string; teamCount: number }): AccessRequest {
+    if (!Array.isArray(this.data.accessRequests)) this.data.accessRequests = [];
+    const { hash, salt } = hashPassword(params.password);
+    const request: StoredAccessRequest = {
+      id: `req-${crypto.randomUUID()}`,
+      email: params.email.trim().toLowerCase(),
+      passwordHash: hash,
+      salt,
+      workspaceName: params.workspaceName.trim(),
+      teamCount: params.teamCount,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    this.data.accessRequests.push(request);
+    this.saveLocalData(this.data);
+    this.executeTursoBackground([
+      {
+        sql: `INSERT INTO access_requests (id, email, password_hash, salt, workspace_name, team_count, status, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, 'pending', ?);`,
+        args: [request.id, request.email, hash, salt, request.workspaceName, request.teamCount, request.createdAt],
+      },
+    ]);
+    const { passwordHash: _, salt: __, ...sanitized } = request;
+    return sanitized;
+  }
+
+  reviewAccessRequest(id: string, status: 'approved' | 'rejected', reviewerId?: string): boolean {
+    const request = this.getAccessRequest(id);
+    if (!request) return false;
+    request.status = status;
+    request.reviewedAt = new Date().toISOString();
+    request.reviewedBy = reviewerId;
+    // The chosen password is no longer needed once the request is closed
+    request.passwordHash = '';
+    request.salt = '';
+    this.saveLocalData(this.data);
+    this.executeTursoBackground([
+      {
+        sql: `UPDATE access_requests SET status = ?, reviewed_at = ?, reviewed_by = ?, password_hash = '', salt = '' WHERE id = ?;`,
+        args: [status, request.reviewedAt, reviewerId || null, id],
+      },
+    ]);
+    return true;
   }
 
   resetUserPassword(userId: string, newPassword: string): boolean {

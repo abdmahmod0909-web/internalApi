@@ -17,6 +17,7 @@ FlowStepLog,
 User,
 UserRole,
 UserPermissions,
+AccessRequest,
 CollectionVariable,
 } from '@internalapi/shared';
 import { executeScript, interpolateVariables, interpolateDeep, resolveUserPermissions } from '@internalapi/shared';
@@ -1063,6 +1064,7 @@ isTeamModalOpen: boolean;
 isProfileModalOpen: boolean;
 isCloudSettingsOpen: boolean;
 teamUsers: User[];
+accessRequests: AccessRequest[];
 syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
 syncMessage: string;
 
@@ -1076,9 +1078,17 @@ logoutAction: () => void;
 refreshCurrentUser: () => Promise<void>;
 fetchTeamUsersAction: () => Promise<void>;
 createTeamUserAction: (data: { email: string; name: string; password: string; role?: UserRole; workspaceIds?: string[]; permissions?: Partial<UserPermissions> }) => Promise<{ success: boolean; error?: string }>;
-updateTeamUserAction: (id: string, data: { name?: string; role?: UserRole; workspaceIds?: string[]; isActive?: boolean; permissions?: Partial<UserPermissions> }) => Promise<{ success: boolean; error?: string }>;
+updateTeamUserAction: (id: string, data: { name?: string; role?: UserRole; workspaceIds?: string[]; isActive?: boolean; permissions?: Partial<UserPermissions>; teamLimit?: number | null }) => Promise<{ success: boolean; error?: string }>;
 deleteTeamUserAction: (id: string) => Promise<{ success: boolean; error?: string }>;
 adminResetPasswordAction: (userId: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
+submitAccessRequestAction: (data: { email: string; password: string; workspaceName: string; teamCount: number }) =>
+Promise<{ success: boolean; error?: string }>;
+fetchAccessRequestsAction: () => Promise<void>;
+approveAccessRequestAction: (
+id: string,
+data: { name: string; workspaceName: string; teamLimit: number; permissions: Partial<UserPermissions> }
+) => Promise<{ success: boolean; error?: string }>;
+rejectAccessRequestAction: (id: string) => Promise<{ success: boolean; error?: string }>;
 updateProfileAction: (params: { name?: string; oldPassword?: string; newPassword?: string }) => Promise<{ success: boolean; error?: string }>;
 syncLocalToCloudAction: () => Promise<{ success: boolean; message: string }>;
 syncCloudToLocalAction: () => Promise<{ success: boolean; message: string }>;
@@ -1100,7 +1110,7 @@ loadInitialData: () => Promise<void>;
 setActiveEnvironmentId: (id: string | null) => void;
 
 // Workspaces actions
-createWorkspace: (name: string, description?: string) => Promise<Workspace | undefined>;
+createWorkspace: (name: string, description?: string, parentId?: string) => Promise<Workspace | undefined>;
 switchWorkspace: (workspaceId: string) => Promise<void>;
 deleteWorkspace: (workspaceId: string) => Promise<void>;
 
@@ -1261,6 +1271,17 @@ const SIGNED_OUT_STATE = {
   history: [],
   flows: [],
 };
+
+/** Admins delete any workspace except the default; sub admins only the ones they created. */
+export function canDeleteWorkspace(user: User | null, ws?: Workspace | null): boolean {
+  if (!ws || ws.isDefault) return false;
+  if (!user || user.role === 'admin') return true;
+  return (
+    user.role === 'sub_admin' &&
+    ws.ownerId === user.id &&
+    resolveUserPermissions(user).canCreateWorkspaces
+  );
+}
 
 export function getAuthToken(): string {
   return getStoredItem('internalapi_auth_token', '');
@@ -1447,6 +1468,7 @@ isTeamModalOpen: false,
 isCloudSettingsOpen: false,
 isProfileModalOpen: false,
 teamUsers: [],
+accessRequests: [],
 syncStatus: 'idle',
 syncMessage: '',
 
@@ -1487,7 +1509,7 @@ loginAction: async (email, password, customServerUrl) => {
 
   const data = await res.json();
   if (!res.ok) {
-    return { success: false, error: data.error || data.message || 'Login failed' };
+    return { success: false, error: data.message || data.error || 'Login failed' };
   }
 
   const { token, user } = data;
@@ -1560,7 +1582,7 @@ body: JSON.stringify(userData),
 });
 const data = await res.json();
 if (!res.ok) {
-return { success: false, error: data.error || data.message || 'Failed to create user' };
+return { success: false, error: data.message || data.error || 'Failed to create user' };
 }
 await get().fetchTeamUsersAction();
 return { success: true };
@@ -1578,7 +1600,7 @@ body: JSON.stringify(userData),
 });
 const data = await res.json();
 if (!res.ok) {
-return { success: false, error: data.error || data.message || 'Failed to update user' };
+return { success: false, error: data.message || data.error || 'Failed to update user' };
 }
 if (get().currentUser?.id === id) {
 const updatedCurrent = { ...get().currentUser!, ...data };
@@ -1599,12 +1621,76 @@ method: 'DELETE',
 });
 const data = await res.json();
 if (!res.ok) {
-return { success: false, error: data.error || data.message || 'Failed to delete user' };
+return { success: false, error: data.message || data.error || 'Failed to delete user' };
 }
 await get().fetchTeamUsersAction();
 return { success: true };
 } catch (err: any) {
 return { success: false, error: err.message || 'Network error deleting user' };
+}
+},
+
+submitAccessRequestAction: async (data) => {
+try {
+const res = await apiFetch('/api/access-requests', {
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+body: JSON.stringify(data),
+});
+const body = await res.json().catch(() => ({}));
+if (!res.ok) {
+return { success: false, error: body.message || body.error || 'Failed to send request' };
+}
+return { success: true };
+} catch (err: any) {
+return { success: false, error: err.message || 'Network error sending request' };
+}
+},
+
+fetchAccessRequestsAction: async () => {
+try {
+const res = await apiFetch('/api/access-requests');
+if (!res.ok) return;
+const list = await res.json();
+if (Array.isArray(list)) set({ accessRequests: list });
+} catch (e) {
+console.error('Failed to fetch access requests:', e);
+}
+},
+
+approveAccessRequestAction: async (id, data) => {
+try {
+const res = await apiFetch(`/api/access-requests/${id}/approve`, {
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+body: JSON.stringify(data),
+});
+const body = await res.json().catch(() => ({}));
+if (!res.ok) {
+return { success: false, error: body.message || body.error || 'Failed to approve request' };
+}
+// A workspace and a user were created: refresh all three lists
+if (body.workspace?.id && !get().workspaces.some((w) => w.id === body.workspace.id)) {
+set((state) => ({ workspaces: [...state.workspaces, body.workspace] }));
+}
+await Promise.all([get().fetchTeamUsersAction(), get().fetchAccessRequestsAction()]);
+return { success: true };
+} catch (err: any) {
+return { success: false, error: err.message || 'Network error approving request' };
+}
+},
+
+rejectAccessRequestAction: async (id) => {
+try {
+const res = await apiFetch(`/api/access-requests/${id}/reject`, { method: 'POST' });
+const body = await res.json().catch(() => ({}));
+if (!res.ok) {
+return { success: false, error: body.message || body.error || 'Failed to reject request' };
+}
+await get().fetchAccessRequestsAction();
+return { success: true };
+} catch (err: any) {
+return { success: false, error: err.message || 'Network error rejecting request' };
 }
 },
 
@@ -1617,7 +1703,7 @@ body: JSON.stringify({ newPassword }),
 });
 const data = await res.json();
 if (!res.ok) {
-return { success: false, error: data.error || data.message || 'Failed to reset password' };
+return { success: false, error: data.message || data.error || 'Failed to reset password' };
 }
 return { success: true };
 } catch (err: any) {
@@ -1634,7 +1720,7 @@ body: JSON.stringify(params),
 });
 const data = await res.json();
 if (!res.ok) {
-return { success: false, error: data.error || data.message || 'Failed to update profile' };
+return { success: false, error: data.message || data.error || 'Failed to update profile' };
 }
 if (data.token) {
 setStoredItem('internalapi_auth_token', data.token);
@@ -3169,19 +3255,25 @@ set({ history: [] });
 },
 
 // Workspace Actions
-createWorkspace: async (name: string, description?: string) => {
-if (!get().getUserPermissions().canAdd) {
-console.warn('Action blocked: user lacks add permission');
+createWorkspace: async (name: string, description?: string, parentId?: string) => {
+if (!get().getUserPermissions().canCreateWorkspaces) {
+console.warn('Action blocked: user lacks permission to create workspaces');
 return;
 }
 try {
 const res = await apiFetch('/api/workspaces', {
 method: 'POST',
 headers: { 'Content-Type': 'application/json' },
-body: JSON.stringify({ name, description }),
+body: JSON.stringify({ name, description, parentId }),
 });
 const newWs = await res.json();
+if (!res.ok) {
+alert(newWs?.error || newWs?.message || 'Failed to create workspace');
+return;
+}
 if (newWs && newWs.id) {
+// A team workspace is linked to its creator on the server: refresh the profile
+void get().refreshCurrentUser();
 set((state) => ({
 workspaces: [...state.workspaces, newWs],
 activeWorkspaceId: newWs.id,
@@ -3226,12 +3318,18 @@ await get().refreshHistory();
 },
 
 deleteWorkspace: async (workspaceId: string) => {
-if (!get().getUserPermissions().canDelete) {
-console.warn('Action blocked: user lacks delete permission');
+const target = get().workspaces.find((w) => w.id === workspaceId);
+if (!canDeleteWorkspace(get().currentUser, target)) {
+console.warn('Action blocked: user cannot delete this workspace');
 return;
 }
 try {
-await apiFetch(`/api/workspaces/${workspaceId}`, { method: 'DELETE' });
+const res = await apiFetch(`/api/workspaces/${workspaceId}`, { method: 'DELETE' });
+const result = await res.json().catch(() => null);
+if (!res.ok || !result?.success) {
+alert(result?.error || result?.message || 'Failed to delete workspace');
+return;
+}
 const remaining = get().workspaces.filter((w) => w.id !== workspaceId);
 const nextActive = remaining[0]?.id || 'ws-default-company';
 set({ workspaces: remaining, activeWorkspaceId: nextActive, activeFlowId: null });

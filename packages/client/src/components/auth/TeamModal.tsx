@@ -18,8 +18,66 @@ import {
   Pencil,
   Check,
 } from 'lucide-react';
-import type { User, UserRole, UserPermissions } from '@internalapi/shared';
-import { resolveUserPermissions } from '@internalapi/shared';
+import type { User, UserRole, UserPermissions, AccessRequest } from '@internalapi/shared';
+import { resolveUserPermissions, canManageUsers } from '@internalapi/shared';
+
+type ManagementPerms = Pick<UserPermissions, 'canAddUsers' | 'canDeleteUsers' | 'canCreateWorkspaces'>;
+
+const ALL_MANAGEMENT: ManagementPerms = { canAddUsers: true, canDeleteUsers: true, canCreateWorkspaces: true };
+
+const MANAGEMENT_TOGGLES: Array<{ key: keyof ManagementPerms; label: string; hint: string }> = [
+  { key: 'canAddUsers', label: 'Add Users', hint: 'Create & manage own users' },
+  { key: 'canDeleteUsers', label: 'Delete Users', hint: 'Remove users they added' },
+  { key: 'canCreateWorkspaces', label: 'Add Workspaces', hint: 'Create team workspaces' },
+];
+
+const ROLE_LABELS: Record<string, string> = {
+  admin: 'Admin',
+  sub_admin: 'Sub Admin',
+  editor: 'Editor',
+  viewer: 'Viewer',
+};
+
+/** Extra rights an admin can grant to a sub admin, on top of Add / Edit / Delete. */
+const ManagementPermissions: React.FC<{ value: ManagementPerms; onChange: (v: ManagementPerms) => void }> = ({
+  value,
+  onChange,
+}) => (
+  <div className="space-y-1.5 pt-2">
+    <div className="text-[11px] font-medium text-gray-300">Sub Admin Permissions</div>
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      {MANAGEMENT_TOGGLES.map((t) => {
+        const on = value[t.key];
+        return (
+          <label
+            key={t.key}
+            onClick={() => onChange({ ...value, [t.key]: !on })}
+            className={`flex items-center space-x-2 p-2 rounded-lg cursor-pointer border transition-colors ${
+              on
+                ? 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+                : 'bg-gray-900/80 border-gray-800 text-gray-400 hover:bg-gray-800/50'
+            }`}
+          >
+            <div
+              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                on ? 'bg-amber-500 border-amber-500 text-gray-950' : 'border-gray-700 bg-gray-950'
+              }`}
+            >
+              {on && <Check className="w-3 h-3 stroke-[3]" />}
+            </div>
+            <div className="truncate text-xs">
+              <div className="font-semibold text-gray-200">{t.label}</div>
+              <div className="text-[10px] text-gray-400">{t.hint}</div>
+            </div>
+          </label>
+        );
+      })}
+    </div>
+    <p className="text-[10px] text-gray-500">
+      A sub admin only sees their linked workspaces and the users they add. Workspaces they create stay private to them and their team.
+    </p>
+  </div>
+);
 
 export const TeamModal: React.FC = () => {
   const {
@@ -33,6 +91,10 @@ export const TeamModal: React.FC = () => {
     updateTeamUserAction,
     deleteTeamUserAction,
     adminResetPasswordAction,
+    accessRequests,
+    fetchAccessRequestsAction,
+    approveAccessRequestAction,
+    rejectAccessRequestAction,
   } = useAppStore();
 
   const [name, setName] = useState('');
@@ -43,6 +105,7 @@ export const TeamModal: React.FC = () => {
   const [canAdd, setCanAdd] = useState(true);
   const [canEdit, setCanEdit] = useState(true);
   const [canDelete, setCanDelete] = useState(true);
+  const [mgmt, setMgmt] = useState<ManagementPerms>(ALL_MANAGEMENT);
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,11 +128,30 @@ export const TeamModal: React.FC = () => {
   const [editCanAdd, setEditCanAdd] = useState(true);
   const [editCanEdit, setEditCanEdit] = useState(true);
   const [editCanDelete, setEditCanDelete] = useState(true);
+  const [editMgmt, setEditMgmt] = useState<ManagementPerms>(ALL_MANAGEMENT);
+  // Team size cap for a sub admin (blank = no limit)
+  const [editTeamLimit, setEditTeamLimit] = useState('');
+
+  // Approving a sub admin account request reuses the create form, prefilled
+  const [approving, setApproving] = useState<AccessRequest | null>(null);
+  const [approveWorkspaceName, setApproveWorkspaceName] = useState('');
+  const [approveTeamLimit, setApproveTeamLimit] = useState('');
+
+  // Admins manage everyone; sub admins manage only the users they added
+  const isAdmin = currentUser?.role === 'admin';
+  const myPerms = resolveUserPermissions(currentUser);
+  const canAddUsersHere = isAdmin || (currentUser?.role === 'sub_admin' && myPerms.canAddUsers);
+  const canDeleteUsersHere = isAdmin || (currentUser?.role === 'sub_admin' && myPerms.canDeleteUsers);
   const [isUpdating, setIsUpdating] = useState(false);
 
   const handleRoleChange = (newRole: UserRole) => {
     setRole(newRole);
-    if (newRole === 'admin') {
+    if (newRole === 'sub_admin') {
+      setCanAdd(true);
+      setCanEdit(true);
+      setCanDelete(true);
+      setMgmt(ALL_MANAGEMENT);
+    } else if (newRole === 'admin') {
       setCanAdd(true);
       setCanEdit(true);
       setCanDelete(true);
@@ -86,7 +168,12 @@ export const TeamModal: React.FC = () => {
 
   const handleEditRoleChange = (newRole: UserRole) => {
     setEditRole(newRole);
-    if (newRole === 'admin') {
+    if (newRole === 'sub_admin') {
+      setEditCanAdd(true);
+      setEditCanEdit(true);
+      setEditCanDelete(true);
+      setEditMgmt(ALL_MANAGEMENT);
+    } else if (newRole === 'admin') {
       setEditCanAdd(true);
       setEditCanEdit(true);
       setEditCanDelete(true);
@@ -102,8 +189,9 @@ export const TeamModal: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isTeamModalOpen && currentUser?.role === 'admin') {
+    if (isTeamModalOpen && canManageUsers(currentUser)) {
       fetchTeamUsersAction();
+      if (currentUser?.role === 'admin') fetchAccessRequestsAction();
     }
   }, [isTeamModalOpen, currentUser]);
 
@@ -115,8 +203,8 @@ export const TeamModal: React.FC = () => {
 
   if (!isTeamModalOpen) return null;
 
-  // Enforce admin-only access
-  if (currentUser?.role !== 'admin') {
+  // Only admins and sub admins with user permissions get in
+  if (!canManageUsers(currentUser)) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-in fade-in duration-150">
         <div className="relative w-full max-w-md bg-gray-900 border border-gray-800 rounded-xl shadow-2xl p-6 text-center space-y-4">
@@ -126,7 +214,7 @@ export const TeamModal: React.FC = () => {
           <div>
             <h3 className="text-base font-bold text-white">Administrator Access Required</h3>
             <p className="text-xs text-gray-400 mt-1">
-              User management is restricted exclusively to administrators. Your current role is <span className="font-semibold text-gray-200 uppercase">{currentUser?.role || 'Guest'}</span>.
+              User management is restricted to administrators and sub admins. Your current role is <span className="font-semibold text-gray-200 uppercase">{currentUser?.role || 'Guest'}</span>.
             </p>
           </div>
           <button
@@ -147,13 +235,39 @@ export const TeamModal: React.FC = () => {
     setIsSubmitting(true);
 
     try {
+      if (approving) {
+        const limit = Number(approveTeamLimit);
+        if (!Number.isInteger(limit) || limit < 0) {
+          setError('Team limit must be a whole number');
+          return;
+        }
+        const res = await approveAccessRequestAction(approving.id, {
+          name,
+          workspaceName: approveWorkspaceName.trim(),
+          teamLimit: limit,
+          permissions: { canAdd, canEdit, canDelete, ...mgmt },
+        });
+        if (res.success) {
+          setSuccess(
+            `Request approved: "${approving.email}" is now a Sub Admin of the new workspace "${approveWorkspaceName.trim()}".`
+          );
+          closeAddForm();
+        } else {
+          setError(res.error || 'Failed to approve request');
+        }
+        return;
+      }
+
       const res = await createTeamUserAction({
         name,
         email,
         password,
         role,
         workspaceIds: role === 'admin' ? workspaces.map((w) => w.id) : selectedWorkspaceIds,
-        permissions: role === 'admin' ? { canAdd: true, canEdit: true, canDelete: true } : { canAdd, canEdit, canDelete },
+        permissions:
+          role === 'admin'
+            ? { canAdd: true, canEdit: true, canDelete: true }
+            : { canAdd, canEdit, canDelete, ...(role === 'sub_admin' ? mgmt : {}) },
       });
 
       if (res.success) {
@@ -173,6 +287,50 @@ export const TeamModal: React.FC = () => {
       setError(err.message || 'An error occurred');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const closeAddForm = () => {
+    setIsAddFormOpen(false);
+    setApproving(null);
+    setName('');
+    setEmail('');
+    setPassword('');
+    handleRoleChange('editor');
+  };
+
+  const startApproval = (request: AccessRequest) => {
+    // "john.smith@x.com" -> "John Smith"
+    const guessedName = request.email
+      .split('@')[0]
+      .split(/[._-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+    setApproving(request);
+    setName(guessedName);
+    setEmail(request.email);
+    setPassword('');
+    handleRoleChange('sub_admin');
+    setApproveWorkspaceName(request.workspaceName);
+    setApproveTeamLimit(String(request.teamCount));
+    setEditingUser(null);
+    setResetUserId(null);
+    setError(null);
+    setSuccess(null);
+    setIsAddFormOpen(true);
+  };
+
+  const handleReject = async (request: AccessRequest) => {
+    if (!confirm(`Reject the sub admin request from "${request.email}"?`)) return;
+    setError(null);
+    setSuccess(null);
+    const res = await rejectAccessRequestAction(request.id);
+    if (res.success) {
+      if (approving?.id === request.id) closeAddForm();
+      setSuccess(`Request from "${request.email}" rejected.`);
+    } else {
+      setError(res.error || 'Failed to reject request');
     }
   };
 
@@ -231,6 +389,12 @@ export const TeamModal: React.FC = () => {
     setEditCanAdd(perms.canAdd);
     setEditCanEdit(perms.canEdit);
     setEditCanDelete(perms.canDelete);
+    setEditTeamLimit(user.teamLimit != null ? String(user.teamLimit) : '');
+    setEditMgmt({
+      canAddUsers: perms.canAddUsers,
+      canDeleteUsers: perms.canDeleteUsers,
+      canCreateWorkspaces: perms.canCreateWorkspaces,
+    });
     setResetUserId(null);
     setError(null);
     setSuccess(null);
@@ -243,11 +407,30 @@ export const TeamModal: React.FC = () => {
     setError(null);
     setSuccess(null);
 
+    let teamLimit: number | null | undefined = undefined;
+    if (isAdmin && editRole === 'sub_admin') {
+      teamLimit = editTeamLimit.trim() === '' ? null : Number(editTeamLimit);
+      if (teamLimit !== null && (!Number.isInteger(teamLimit) || teamLimit < 0)) {
+        setIsUpdating(false);
+        setError('Team limit must be a whole number, or blank for no limit');
+        return;
+      }
+    }
+
     const res = await updateTeamUserAction(editingUser.id, {
+      teamLimit,
       name: editName.trim(),
       role: editRole,
       workspaceIds: editRole === 'admin' ? workspaces.map((w) => w.id) : editWorkspaceIds,
-      permissions: editRole === 'admin' ? { canAdd: true, canEdit: true, canDelete: true } : { canAdd: editCanAdd, canEdit: editCanEdit, canDelete: editCanDelete },
+      permissions:
+        editRole === 'admin'
+          ? { canAdd: true, canEdit: true, canDelete: true }
+          : {
+              canAdd: editCanAdd,
+              canEdit: editCanEdit,
+              canDelete: editCanDelete,
+              ...(editRole === 'sub_admin' ? editMgmt : {}),
+            },
     });
     setIsUpdating(false);
 
@@ -271,6 +454,8 @@ export const TeamModal: React.FC = () => {
     );
   };
 
+  const pendingRequests = accessRequests.filter((r) => r.status === 'pending');
+
   const filteredUsers = teamUsers.filter(
     (u) =>
       u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -291,10 +476,14 @@ export const TeamModal: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <h2 className="text-sm font-semibold text-white">User & Workspace Access Management</h2>
                 <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-purple-500/20 text-purple-300 font-mono font-medium">
-                  Admin Only
+                  {isAdmin ? 'Admin Only' : 'Your Team'}
                 </span>
               </div>
-              <p className="text-xs text-gray-400">Manage user accounts, assign roles, link workspaces, and reset passwords</p>
+              <p className="text-xs text-gray-400">
+                {isAdmin
+                  ? 'Manage user accounts, assign roles, link workspaces, and reset passwords'
+                  : 'Manage the users you added to your workspaces'}
+              </p>
             </div>
           </div>
           <button
@@ -360,7 +549,8 @@ export const TeamModal: React.FC = () => {
                       className="w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 focus:outline-none focus:border-amber-500 cursor-pointer disabled:opacity-50"
                     >
                       <option value="editor">Editor (Send requests, edit collections in linked workspaces)</option>
-                      <option value="admin">Admin (Full access to all workspaces + user management)</option>
+                      {isAdmin && <option value="sub_admin">Sub Admin (Manages own workspaces + the users they add)</option>}
+                      {isAdmin && <option value="admin">Admin (Full access to all workspaces + user management)</option>}
                       <option value="viewer">Viewer (Read-only access in linked workspaces)</option>
                     </select>
                     {editingUser.id === currentUser?.id && (
@@ -507,6 +697,22 @@ export const TeamModal: React.FC = () => {
                       </label>
                     </div>
                   )}
+                  {isAdmin && editRole === 'sub_admin' && (
+                    <>
+                      <ManagementPermissions value={editMgmt} onChange={setEditMgmt} />
+                      <div className="space-y-1 pt-1 max-w-[220px]">
+                        <label className="text-[11px] font-medium text-gray-400">Team Limit (users they can add)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={editTeamLimit}
+                          onChange={(e) => setEditTeamLimit(e.target.value)}
+                          placeholder="No limit"
+                          className="w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 placeholder-gray-600 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-end space-x-2 pt-2">
@@ -604,6 +810,52 @@ export const TeamModal: React.FC = () => {
             </div>
           )}
 
+          {/* Sub admin account requests waiting for review (admins only) */}
+          {isAdmin && pendingRequests.length > 0 && (
+            <div className="border border-amber-500/30 rounded-xl bg-amber-500/5 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-amber-500/20 flex items-center space-x-2 text-xs font-semibold text-amber-400">
+                <UserPlus className="w-4 h-4" />
+                <span>Sub Admin Account Requests ({pendingRequests.length})</span>
+              </div>
+              <div className="divide-y divide-gray-800/60 max-h-56 overflow-y-auto">
+                {pendingRequests.map((request) => (
+                  <div key={request.id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-mono text-gray-200 truncate">{request.email}</div>
+                      <div className="text-[11px] text-gray-400">
+                        Workspace: <span className="text-gray-200">{request.workspaceName}</span> · Team of{' '}
+                        <span className="text-gray-200">{request.teamCount}</span> ·{' '}
+                        {new Date(request.createdAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-1.5 shrink-0">
+                      <button
+                        onClick={() => startApproval(request)}
+                        className="px-2.5 py-1 text-[11px] font-medium bg-emerald-600 hover:bg-emerald-500 text-white rounded transition-colors"
+                      >
+                        Approve…
+                      </button>
+                      <button
+                        onClick={() => handleReject(request)}
+                        className="px-2.5 py-1 text-[11px] font-medium text-rose-400 hover:bg-rose-500/10 border border-rose-500/30 rounded transition-colors"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* A sub admin's own team size against their limit */}
+          {!isAdmin && currentUser?.teamLimit != null && (
+            <div className="text-[11px] text-gray-400">
+              Team size: <span className="text-gray-200 font-medium">{teamUsers.filter((u) => u.createdBy === currentUser.id).length}</span> of{' '}
+              <span className="text-gray-200 font-medium">{currentUser.teamLimit}</span> users
+            </div>
+          )}
+
           {/* Action bar: Search + Add user toggle */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
@@ -617,21 +869,27 @@ export const TeamModal: React.FC = () => {
               />
             </div>
 
-            <button
-              onClick={() => setIsAddFormOpen(!isAddFormOpen)}
-              className="flex items-center justify-center space-x-1.5 px-3.5 py-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs font-medium rounded-lg shadow transition-colors"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>{isAddFormOpen ? 'Close Form' : 'Add New User'}</span>
-            </button>
+            {canAddUsersHere && (
+              <button
+                onClick={() => (isAddFormOpen ? closeAddForm() : setIsAddFormOpen(true))}
+                className="flex items-center justify-center space-x-1.5 px-3.5 py-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs font-medium rounded-lg shadow transition-colors"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{isAddFormOpen ? 'Close Form' : 'Add New User'}</span>
+              </button>
+            )}
           </div>
 
           {/* Add User Collapsible Form */}
-          {isAddFormOpen && (
+          {isAddFormOpen && canAddUsersHere && (
             <form onSubmit={handleCreate} className="p-4 bg-gray-950/80 border border-orange-500/30 rounded-xl space-y-3.5 animate-in slide-in-from-top-2 duration-150">
               <div className="flex items-center space-x-2 text-xs font-semibold text-orange-400">
                 <UserPlus className="w-4 h-4" />
-                <span>Create New User Account & Assign Workspaces</span>
+                <span>
+                  {approving
+                    ? `Approve Request: Create Sub Admin Account for ${approving.email}`
+                    : 'Create New User Account & Assign Workspaces'}
+                </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -655,10 +913,19 @@ export const TeamModal: React.FC = () => {
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="e.g. sarah@company.com"
                     required
-                    className="w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 placeholder-gray-600 focus:outline-none focus:border-orange-500"
+                    readOnly={Boolean(approving)}
+                    className="read-only:opacity-60 w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 placeholder-gray-600 focus:outline-none focus:border-orange-500"
                   />
                 </div>
 
+                {approving ? (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-gray-400">Password</label>
+                    <div className="px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-400">
+                      Uses the password chosen in the request
+                    </div>
+                  </div>
+                ) : (
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium text-gray-400">Initial Password</label>
                   <div className="relative">
@@ -680,23 +947,54 @@ export const TeamModal: React.FC = () => {
                     </button>
                   </div>
                 </div>
+                )}
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium text-gray-400">Role & Permissions</label>
                   <select
                     value={role}
+                    disabled={Boolean(approving)}
                     onChange={(e) => handleRoleChange(e.target.value as UserRole)}
-                    className="w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 focus:outline-none focus:border-orange-500 cursor-pointer"
+                    className="disabled:opacity-60 w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 focus:outline-none focus:border-orange-500 cursor-pointer"
                   >
                     <option value="editor">Editor (Send requests, edit collections in linked workspace)</option>
-                    <option value="admin">Admin (Full access to all workspaces + manage users)</option>
+                    {isAdmin && <option value="sub_admin">Sub Admin (Manages own workspaces + the users they add)</option>}
+                    {isAdmin && <option value="admin">Admin (Full access to all workspaces + manage users)</option>}
                     <option value="viewer">Viewer (Read-only access in linked workspace)</option>
                   </select>
                 </div>
               </div>
 
+              {/* Approval: a new workspace is created for the sub admin, with a team limit */}
+              {approving && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-gray-800/80">
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-[11px] font-medium text-gray-400">New Workspace (created and assigned on approval)</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={approveWorkspaceName}
+                      onChange={(e) => setApproveWorkspaceName(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-gray-400">Team Limit (requested {approving.teamCount})</label>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      value={approveTeamLimit}
+                      onChange={(e) => setApproveTeamLimit(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-gray-900 border border-gray-800 rounded text-gray-200 focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+                </div>
+              )}
+
               {/* Workspace Linking Selector */}
-              <div className="space-y-1.5 pt-1 border-t border-gray-800/80">
+              <div className={`space-y-1.5 pt-1 border-t border-gray-800/80 ${approving ? 'hidden' : ''}`}>
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-medium text-gray-300 flex items-center space-x-1.5">
                     <Briefcase className="w-3.5 h-3.5 text-orange-400" />
@@ -833,6 +1131,7 @@ export const TeamModal: React.FC = () => {
                     </label>
                   </div>
                 )}
+                {isAdmin && role === 'sub_admin' && <ManagementPermissions value={mgmt} onChange={setMgmt} />}
               </div>
 
               <div className="flex justify-end pt-1">
@@ -846,7 +1145,7 @@ export const TeamModal: React.FC = () => {
                   ) : (
                     <>
                       <Key className="w-3.5 h-3.5" />
-                      <span>Create Account</span>
+                      <span>{approving ? 'Approve & Create Sub Admin' : 'Create Account'}</span>
                     </>
                   )}
                 </button>
@@ -916,15 +1215,17 @@ export const TeamModal: React.FC = () => {
                             className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ${
                               user.role === 'admin'
                                 ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
+                                : user.role === 'sub_admin'
+                                ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                                 : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
-                            }`}
+                            } whitespace-nowrap`}
                           >
-                            {user.role === 'admin' ? (
+                            {user.role === 'admin' || user.role === 'sub_admin' ? (
                               <Shield className="w-2.5 h-2.5" />
                             ) : (
                               <UserIcon className="w-2.5 h-2.5" />
                             )}
-                            <span>{user.role}</span>
+                            <span>{ROLE_LABELS[user.role] || user.role}</span>
                           </span>
                         </td>
 
@@ -932,7 +1233,7 @@ export const TeamModal: React.FC = () => {
                           {(() => {
                             const perms = resolveUserPermissions(user);
                             return (
-                              <div className="flex items-center space-x-1">
+                              <div className="flex flex-wrap items-center gap-1 max-w-[220px]">
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
                                     perms.canAdd
@@ -963,6 +1264,20 @@ export const TeamModal: React.FC = () => {
                                 >
                                   Delete
                                 </span>
+                                {user.role === 'sub_admin' &&
+                                  MANAGEMENT_TOGGLES.map((t) => (
+                                    <span
+                                      key={t.key}
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium border whitespace-nowrap ${
+                                        perms[t.key]
+                                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                          : 'bg-gray-800 text-gray-500 border-gray-700/50 line-through opacity-50'
+                                      }`}
+                                      title={`${perms[t.key] ? 'Can' : 'Cannot'}: ${t.label}`}
+                                    >
+                                      {t.label}
+                                    </span>
+                                  ))}
                               </div>
                             );
                           })()}
@@ -1006,6 +1321,7 @@ export const TeamModal: React.FC = () => {
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end space-x-1">
                             {/* Edit User Button */}
+                            {canAddUsersHere && (isAdmin || !isSelf) && (
                             <button
                               onClick={() => openEditDialog(user)}
                               className="px-2 py-1 text-[11px] text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded transition-colors flex items-center space-x-1"
@@ -1014,8 +1330,10 @@ export const TeamModal: React.FC = () => {
                               <Pencil className="w-3 h-3" />
                               <span className="hidden sm:inline">Edit</span>
                             </button>
+                            )}
 
                             {/* Reset Password Button */}
+                            {canAddUsersHere && (isAdmin || !isSelf) && (
                             <button
                               onClick={() => openResetDialog(user.id, user.email)}
                               className="px-2 py-1 text-[11px] text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 rounded transition-colors flex items-center space-x-1"
@@ -1024,9 +1342,10 @@ export const TeamModal: React.FC = () => {
                               <Key className="w-3 h-3" />
                               <span className="hidden sm:inline">Reset</span>
                             </button>
+                            )}
 
                             {/* Delete User Button (Disabled for self) */}
-                            {!isSelf && (
+                            {!isSelf && canDeleteUsersHere && (
                               <button
                                 onClick={() => handleDelete(user.id, user.email)}
                                 className="p-1 text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 rounded transition-colors"
