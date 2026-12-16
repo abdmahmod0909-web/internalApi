@@ -1706,7 +1706,8 @@ class LocalFileStorage {
       this.data.users.push(adminUser);
       this.saveLocalData(this.data);
 
-      this.executeTursoBackground([
+      // Before the remote DB is hydrated, never write: the seed would create a stray admin next to the real one
+      if (this.isTursoReady || !getRemoteBackend()) this.executeTursoBackground([
         {
           sql: `INSERT INTO users (id, email, name, password_hash, salt, role, is_active, created_at)
                 VALUES (?, ?, ?, ?, ?, 'admin', 1, datetime('now'))
@@ -1722,7 +1723,7 @@ class LocalFileStorage {
       existing.salt = salt;
       this.saveLocalData(this.data);
 
-      this.executeTursoBackground([
+      if (this.isTursoReady || !getRemoteBackend()) this.executeTursoBackground([
         {
           sql: `UPDATE users SET password_hash = ?, salt = ? WHERE id = ?;`,
           args: [hash, salt, existing.id],
