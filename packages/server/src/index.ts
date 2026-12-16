@@ -29,6 +29,10 @@ export async function startServer(
     return serverInstance;
   }
 
+  // Long-running servers (Render, Docker, desktop) hydrate from the remote DB once before serving;
+  // only the Vercel handler below syncs per request. Errors are logged inside, never thrown.
+  await db.syncFromTurso();
+
   try {
     await app.listen({ port, host });
     safeLog(`🚀 InternalAPI Server listening on http://${host}:${port}`);
