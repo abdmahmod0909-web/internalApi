@@ -1239,10 +1239,23 @@ return Array.from(merged.values());
 return BUILT_IN_THEMES;
 }
 
+/** Cloud server the desktop app links to until the user picks another one or resets to local. */
+export const DEFAULT_CLOUD_URL = 'https://internalapi.onrender.com';
+
 export function getApiBaseUrl(): string {
-  const custom = getStoredItem('internalapi_server_url', '');
-  if (custom && custom.trim()) {
-    return custom.trim().replace(/\/+$/, '');
+  let stored: string | null = null;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      stored = window.localStorage.getItem('internalapi_server_url');
+    }
+  } catch {}
+  if (stored && stored.trim()) {
+    return stored.trim().replace(/\/+$/, '');
+  }
+  // Never saved: a packaged desktop build defaults to the cloud server.
+  // An explicit "Reset to Local" stores '' and is respected; dev builds and the website stay as they are.
+  if (stored === null && import.meta.env.PROD && isLocalAppOrigin()) {
+    return DEFAULT_CLOUD_URL;
   }
   return '';
 }
