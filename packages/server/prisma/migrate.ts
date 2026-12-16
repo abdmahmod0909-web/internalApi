@@ -13,6 +13,19 @@ async function main() {
   const tursoUrl = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL;
   const tursoToken = process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN;
 
+  const dbType = (process.env.DB_TYPE || '').trim().toLowerCase();
+  const wantsPostgres = ['postgres', 'postgresql', 'pg'].includes(dbType);
+
+  if (wantsPostgres) {
+    if (!process.env.DATABASE_URL) {
+      console.error('❌ DB_TYPE=postgres requires DATABASE_URL.');
+      process.exit(1);
+    }
+    // The server creates and upgrades its own PostgreSQL tables on startup.
+    console.log('DB_TYPE=postgres: tables are created automatically when the server starts. Nothing to migrate.');
+    return;
+  }
+
   if (tursoUrl && tursoToken) {
     const cleanUrl = tursoUrl.replace(/^libsql:\/\//, 'https://').replace(/\/+$/, '');
     console.log(`Prisma & Turso Migration Manager`);

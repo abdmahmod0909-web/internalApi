@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sort -u -t: -k3)",
+      "Bash(sed -i \"2s#.*#import { useAppStore, isCloudLinked } from '../store/useAppStore.js';#\" packages/client/src/components/Navbar.tsx packages/client/src/components/Sidebar.tsx)",
+      "Bash(sed -i '23s#  Lock,#  Lock,\\\\n  Cloud,#' packages/client/src/components/Sidebar.tsx)",
+      "Bash(grep -n -E \"^\\\\s*\\(async \\)?[a-zA-Z]+\\\\\\(.*\\\\\\).*\\\\{$|^export |^function |^const [a-zA-Z]+ = |CREATE TABLE|ALTER TABLE\" packages/server/src/storage/db.ts)",
+      "Bash(awk '{a+=$1} END {print a\" lines\"}')",
+      "Bash(git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin main v1.3.13)",
+      "Bash(git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin main v1.3.14)"
+    ],
+    "additionalDirectories": [
+      "/home/abdelqader.abushannab/internalApi/packages/*"
+    ]
+  }
+}

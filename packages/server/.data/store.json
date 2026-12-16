@@ -6355,5 +6355,56 @@
       "isActive": true,
       "createdAt": "2026-11-18T13:34:30.299Z"
     }
-  ]
+  ],
+  "accessRequests": [
+    {
+      "id": "req-e61511bb-4351-42a8-a5e2-4e43f52c361c",
+      "email": "requester@company.internal",
+      "passwordHash": "",
+      "salt": "",
+      "workspaceName": "Payments Team",
+      "teamCount": 1,
+      "status": "approved",
+      "createdAt": "2026-12-16T06:27:25.122Z",
+      "reviewedAt": "2026-12-16T06:27:25.126Z",
+      "reviewedBy": "usr-admin-default"
+    },
+    {
+      "id": "req-57806634-5e54-4ace-b59d-a9f7dc4c4e64",
+      "email": "second.chance@company.internal",
+      "passwordHash": "",
+      "salt": "",
+      "workspaceName": "Second Chance",
+      "teamCount": 2,
+      "status": "approved",
+      "createdAt": "2026-12-16T06:27:25.160Z",
+      "reviewedAt": "2026-12-16T06:27:25.170Z",
+      "reviewedBy": "usr-admin-default"
+    },
+    {
+      "id": "req-6c3e3cf4-ccfe-425b-93a9-764062ca600d",
+      "email": "nope@company.internal",
+      "passwordHash": "2281fc6ba7b899dcea990c20357857b347691135cd899ef73c5459510e6d9dcfefa7d93bcc09c182a65db4f4eadcc6ad4095c1283558806d8c7b3549718331b7",
+      "salt": "d0e5f78d2c04b28be6ab8462a365669d",
+      "workspaceName": "Nope",
+      "teamCount": 2,
+      "status": "rejected",
+      "createdAt": "2026-12-16T06:27:25.183Z",
+      "reviewedAt": "2026-12-16T06:27:25.185Z",
+      "reviewedBy": "usr-admin-default"
+    },
+    {
+      "id": "req-6af47e5c-a1b1-41ba-9595-517aada42938",
+      "email": "spam@company.internal",
+      "passwordHash": "7e8f142cc012efc719f1096005aca68237b1e63165c590b578aaedd56ba41526464fc1ad65929d703592a7d72dde04162729a5bd9b2d9fbabd188eaa4d943880",
+      "salt": "4b6098cd8936fdbedba542b47b00637b",
+      "workspaceName": "Spam",
+      "teamCount": 2,
+      "status": "rejected",
+      "createdAt": "2026-12-16T06:27:25.196Z",
+      "reviewedAt": "2026-12-16T06:27:25.198Z",
+      "reviewedBy": "usr-admin-default"
+    }
+  ],
+  "teamLimitRequests": []
 }

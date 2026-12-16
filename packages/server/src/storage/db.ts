@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import dotenv from 'dotenv';
+import pg from 'pg';
 import type {
   Workspace,
   Collection,
@@ -277,6 +278,101 @@ function parseTursoResult(result: any): any[] {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Remote database backend selection (Turso or PostgreSQL)
+// ---------------------------------------------------------------------------
+
+type RemoteBackend = 'turso' | 'postgres' | null;
+
+function tursoCredentials(): { url: string; token: string } | null {
+  const url = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL;
+  const token = process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN;
+  return url && token ? { url, token } : null;
+}
+
+/**
+ * DB_TYPE=postgres | turso picks the backend explicitly. When unset it is
+ * inferred from which credentials are present (Turso wins if both exist).
+ */
+function getRemoteBackend(): RemoteBackend {
+  const type = (process.env.DB_TYPE || '').trim().toLowerCase();
+  if (type === 'postgres' || type === 'postgresql' || type === 'pg') {
+    return process.env.DATABASE_URL ? 'postgres' : null;
+  }
+  if (type === 'turso' || type === 'libsql') {
+    return tursoCredentials() ? 'turso' : null;
+  }
+  if (tursoCredentials()) return 'turso';
+  if (process.env.DATABASE_URL) return 'postgres';
+  return null;
+}
+
+let pgPool: pg.Pool | null = null;
+
+function getPgPool(): pg.Pool {
+  if (!pgPool) {
+    const connectionString = process.env.DATABASE_URL as string;
+    let host = '';
+    try {
+      host = new URL(connectionString).hostname;
+    } catch (_) {}
+    const sslEnv = (process.env.DATABASE_SSL || '').toLowerCase();
+    const useSsl = sslEnv ? sslEnv === 'true' : host.endsWith('.render.com');
+    pgPool = new pg.Pool({
+      connectionString,
+      max: 5,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+    });
+    pgPool.on('error', (e) => console.warn('PostgreSQL pool error:', e.message));
+  }
+  return pgPool;
+}
+
+/** Translate the SQLite flavoured statements used by the store to PostgreSQL. */
+function toPostgresSql(sql: string): string {
+  let out = sql.trim().replace(/;\s*$/, '');
+  out = out.replace(/datetime\('now'\)/gi, "to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD HH24:MI:SS')");
+  if (/^INSERT OR IGNORE INTO/i.test(out)) {
+    out = out.replace(/^INSERT OR IGNORE INTO/i, 'INSERT INTO') + ' ON CONFLICT DO NOTHING';
+  }
+  out = out.replace(/ADD COLUMN(?! IF NOT EXISTS)/i, 'ADD COLUMN IF NOT EXISTS');
+  let i = 0;
+  return out.replace(/\?/g, () => `$${++i}`);
+}
+
+function formatPgArg(val: any): any {
+  if (val === undefined) return null;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  return val;
+}
+
+/** Run statements on PostgreSQL and return results in the Turso pipeline shape. */
+async function executePostgres(stmts: Array<{ sql: string; args?: any[] }>): Promise<any[]> {
+  const client = await getPgPool().connect();
+  const results: any[] = [];
+  const transactional = stmts.length > 1;
+  try {
+    if (transactional) await client.query('BEGIN');
+    for (const s of stmts) {
+      const r = await client.query(toPostgresSql(s.sql), (s.args || []).map(formatPgArg));
+      const cols = (r.fields || []).map((f) => ({ name: f.name }));
+      const rows = (r.rows || []).map((row: any) =>
+        cols.map((c) => (row[c.name] === null || row[c.name] === undefined ? null : { value: row[c.name] }))
+      );
+      results.push({ type: 'ok', response: { type: 'execute', result: { cols, rows } } });
+    }
+    if (transactional) await client.query('COMMIT');
+    return results;
+  } catch (e) {
+    if (transactional) await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 class LocalFileStorage {
   private data: StorageData;
   private isTursoReady = false;
@@ -326,9 +422,11 @@ class LocalFileStorage {
 
   // Turso pipeline executor
   private async executeTurso(stmts: Array<{ sql: string; args?: any[] }>): Promise<any[]> {
-    const tursoUrl = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL;
-    const tursoToken = process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN;
-    if (!tursoUrl || !tursoToken) return [];
+    const backend = getRemoteBackend();
+    if (backend === 'postgres') return executePostgres(stmts);
+    const creds = tursoCredentials();
+    if (backend !== 'turso' || !creds) return [];
+    const { url: tursoUrl, token: tursoToken } = creds;
 
     const endpoint = `${tursoUrl.replace(/^libsql:\/\//, 'https://').replace(/\/+$/, '')}/v2/pipeline`;
     const requests: any[] = stmts.map((s) => ({
@@ -369,9 +467,7 @@ class LocalFileStorage {
   private syncPromise: Promise<void> | null = null;
 
   public async syncFromTurso(): Promise<void> {
-    const tursoUrl = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL;
-    const tursoToken = process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN;
-    if (!tursoUrl || !tursoToken) return;
+    if (!getRemoteBackend()) return;
 
     if (!this.syncPromise) {
       this.syncPromise = (async () => {
